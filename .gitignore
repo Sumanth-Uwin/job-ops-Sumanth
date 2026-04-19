@@ -32,6 +32,10 @@ orchestrator/storage/
 **/__pycache__/
 **/.venv/
 
+# Apply scripts personal data
+scripts/apply/profile.json
+scripts/apply/queue.json
+
 # OS files
 .DS_Store
 Thumbs.db
