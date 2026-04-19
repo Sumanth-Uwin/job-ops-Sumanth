@@ -1,4 +1,5 @@
 import type { ExtractorSourceId } from "../extractors";
+import type { LatexResumeMatchScore } from "./settings";
 
 export type JobStatus =
   | "discovered" // Crawled but not processed
@@ -153,9 +154,21 @@ export interface Job {
   tailoredSkills: string | null; // Generated resume skills (JSON)
   selectedProjectIds: string | null; // Comma-separated IDs of selected projects
   pdfPath: string | null; // Path to generated PDF
+  coverLetterPath: string | null; // Path to generated cover letter PDF
   tracerLinksEnabled: boolean; // Rewrite outbound resume links to tracer links on next PDF generation
   sponsorMatchScore: number | null; // 0-100 fuzzy match score with visa sponsors
   sponsorMatchNames: string | null; // JSON array of matched sponsor names (when 100% matches or top match)
+  recommendedResumeId: string | null;
+  recommendedResumeName: string | null;
+  recommendedResumeScore: number | null;
+  selectedResumeId?: string | null;
+  selectedResumeName?: string | null;
+  selectedResumeScore?: number | null;
+  resumeMatches?: LatexResumeMatchScore[] | null;
+  autofillStatus?: "preparing" | "ready" | "error" | null;
+  autofillPlan?: string | null;
+  autofillError?: string | null;
+  autofillPreparedAt?: string | null;
 
   // JobSpy fields (nullable for non-JobSpy sources)
   jobType: string | null;
@@ -208,6 +221,12 @@ export type JobListItem = Pick<
   | "closedAt"
   | "suitabilityScore"
   | "sponsorMatchScore"
+  | "recommendedResumeId"
+  | "recommendedResumeName"
+  | "recommendedResumeScore"
+  | "selectedResumeId"
+  | "selectedResumeName"
+  | "selectedResumeScore"
   | "jobType"
   | "jobFunction"
   | "salaryMinAmount"
@@ -309,8 +328,20 @@ export interface UpdateJobInput {
   tailoredSkills?: string;
   selectedProjectIds?: string;
   pdfPath?: string;
+  coverLetterPath?: string;
   tracerLinksEnabled?: boolean;
   appliedAt?: string;
   sponsorMatchScore?: number;
   sponsorMatchNames?: string;
+  recommendedResumeId?: string | null;
+  recommendedResumeName?: string | null;
+  recommendedResumeScore?: number | null;
+  selectedResumeId?: string | null;
+  selectedResumeName?: string | null;
+  selectedResumeScore?: number | null;
+  resumeMatches?: LatexResumeMatchScore[] | null;
+  autofillStatus?: "preparing" | "ready" | "error" | null;
+  autofillPlan?: string | null;
+  autofillError?: string | null;
+  autofillPreparedAt?: string | null;
 }

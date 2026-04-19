@@ -1,5 +1,8 @@
 import * as api from "@client/api";
-import { useSkipJobMutation } from "@client/hooks/queries/useJobMutations";
+import {
+  useMarkAsAppliedMutation,
+  useSkipJobMutation,
+} from "@client/hooks/queries/useJobMutations";
 import { useRescoreJob } from "@client/hooks/useRescoreJob";
 import type { Job } from "@shared/types.js";
 import type React from "react";
@@ -29,9 +32,13 @@ export const DiscoveredPanel: React.FC<DiscoveredPanelProps> = ({
 }) => {
   const [mode, setMode] = useState<PanelMode>("decide");
   const [isSkipping, setIsSkipping] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [isMovingToReady, setIsMovingToReady] = useState(false);
+  const [isGeneratingCoverLetter, setIsGeneratingCoverLetter] = useState(false);
   const [isFinalizing, setIsFinalizing] = useState(false);
   const [isEditDetailsOpen, setIsEditDetailsOpen] = useState(false);
   const previousJobIdRef = useRef<string | null>(null);
+  const markAsAppliedMutation = useMarkAsAppliedMutation();
   const skipJobMutation = useSkipJobMutation();
   const { isRescoring, rescoreJob } = useRescoreJob(onJobUpdated);
 
@@ -41,6 +48,8 @@ export const DiscoveredPanel: React.FC<DiscoveredPanelProps> = ({
     previousJobIdRef.current = currentJobId;
     setMode("decide");
     setIsSkipping(false);
+    setIsApplying(false);
+    setIsGeneratingCoverLetter(false);
     setIsFinalizing(false);
     setIsEditDetailsOpen(false);
     onTailoringDirtyChange?.(false);
@@ -85,6 +94,35 @@ export const DiscoveredPanel: React.FC<DiscoveredPanelProps> = ({
     }
   };
 
+  const handleMoveToReady = async () => {
+    if (!job) return;
+    try {
+      setIsMovingToReady(true);
+      await api.processJob(job.id);
+      trackProductEvent("jobs_job_action_completed", {
+        action: "process_job",
+        result: "success",
+        from_status: job.status,
+        to_status: "ready",
+      });
+      toast.success("Job moved to Ready");
+      onJobMoved(job.id);
+      await onJobUpdated();
+    } catch (error) {
+      trackProductEvent("jobs_job_action_completed", {
+        action: "process_job",
+        result: "error",
+        from_status: job.status,
+        to_status: "ready",
+      });
+      const message =
+        error instanceof Error ? error.message : "Failed to move job to Ready";
+      toast.error(message);
+    } finally {
+      setIsMovingToReady(false);
+    }
+  };
+
   const handleFinalize = async () => {
     if (!job) return;
     try {
@@ -118,6 +156,69 @@ export const DiscoveredPanel: React.FC<DiscoveredPanelProps> = ({
     }
   };
 
+  const handleApply = async () => {
+    if (!job) return;
+    try {
+      setIsApplying(true);
+      await markAsAppliedMutation.mutateAsync(job.id);
+      trackProductEvent("jobs_job_action_completed", {
+        action: "mark_applied",
+        result: "success",
+        from_status: job.status,
+        to_status: "applied",
+      });
+      toast.success("Marked as applied");
+      onJobMoved(job.id);
+      await onJobUpdated();
+    } catch (error) {
+      trackProductEvent("jobs_job_action_completed", {
+        action: "mark_applied",
+        result: "error",
+        from_status: job.status,
+        to_status: "applied",
+      });
+      const message =
+        error instanceof Error ? error.message : "Failed to mark as applied";
+      toast.error(message);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleGenerateCoverLetter = async () => {
+    if (!job) return;
+    try {
+      setIsGeneratingCoverLetter(true);
+      const result = await api.generateCoverLetter(job.id);
+      trackProductEvent("jobs_job_action_completed", {
+        action: "generate_cover_letter",
+        result: "success",
+        from_status: job.status,
+      });
+      toast.success("Cover letter generated");
+      if (result.coverLetterPath) {
+        window.open(
+          `/pdfs/cover-letter_${job.id}.pdf?v=${encodeURIComponent(new Date().toISOString())}`,
+          "_blank",
+          "noopener,noreferrer",
+        );
+      }
+    } catch (error) {
+      trackProductEvent("jobs_job_action_completed", {
+        action: "generate_cover_letter",
+        result: "error",
+        from_status: job.status,
+      });
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to generate cover letter";
+      toast.error(message);
+    } finally {
+      setIsGeneratingCoverLetter(false);
+    }
+  };
+
   const handleRescore = () => rescoreJob(job?.id);
 
   if (!job) {
@@ -133,7 +234,12 @@ export const DiscoveredPanel: React.FC<DiscoveredPanelProps> = ({
       {mode === "decide" ? (
         <DecideMode
           job={job}
-          onTailor={() => setMode("tailor")}
+          onGenerateCoverLetter={handleGenerateCoverLetter}
+          isGeneratingCoverLetter={isGeneratingCoverLetter}
+          onApply={handleApply}
+          isApplying={isApplying}
+          onMoveToReady={handleMoveToReady}
+          isMovingToReady={isMovingToReady}
           onSkip={handleSkip}
           isSkipping={isSkipping}
           onRescore={handleRescore}

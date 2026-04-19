@@ -72,6 +72,15 @@ const migrations = [
     selected_project_ids TEXT,
     pdf_path TEXT,
     tracer_links_enabled INTEGER NOT NULL DEFAULT 0,
+    sponsor_match_score REAL,
+    sponsor_match_names TEXT,
+    recommended_resume_id TEXT,
+    recommended_resume_name TEXT,
+    recommended_resume_score REAL,
+    selected_resume_id TEXT,
+    selected_resume_name TEXT,
+    selected_resume_score REAL,
+    resume_matches_json TEXT,
     discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
     processed_at TEXT,
     applied_at TEXT,
@@ -92,6 +101,17 @@ const migrations = [
   `CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+
+  `CREATE TABLE IF NOT EXISTS latex_resumes (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    entry_file TEXT NOT NULL,
+    files_json TEXT NOT NULL,
+    pdf_filename TEXT,
+    compile_error TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`,
@@ -335,6 +355,14 @@ const migrations = [
   // Add sponsor match columns for visa sponsor matching feature
   `ALTER TABLE jobs ADD COLUMN sponsor_match_score REAL`,
   `ALTER TABLE jobs ADD COLUMN sponsor_match_names TEXT`,
+  `ALTER TABLE jobs ADD COLUMN recommended_resume_id TEXT`,
+  `ALTER TABLE jobs ADD COLUMN recommended_resume_name TEXT`,
+  `ALTER TABLE jobs ADD COLUMN recommended_resume_score REAL`,
+  `ALTER TABLE jobs ADD COLUMN selected_resume_id TEXT`,
+  `ALTER TABLE jobs ADD COLUMN selected_resume_name TEXT`,
+  `ALTER TABLE jobs ADD COLUMN selected_resume_score REAL`,
+  `ALTER TABLE jobs ADD COLUMN resume_matches_json TEXT`,
+  `ALTER TABLE latex_resumes ADD COLUMN compile_error TEXT`,
 
   // Add application tracking columns
   `ALTER TABLE jobs ADD COLUMN outcome TEXT`,
@@ -444,6 +472,13 @@ const migrations = [
     tracer_links_enabled INTEGER NOT NULL DEFAULT 0,
     sponsor_match_score REAL,
     sponsor_match_names TEXT,
+    recommended_resume_id TEXT,
+    recommended_resume_name TEXT,
+    recommended_resume_score REAL,
+    selected_resume_id TEXT,
+    selected_resume_name TEXT,
+    selected_resume_score REAL,
+    resume_matches_json TEXT,
     discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
     processed_at TEXT,
     applied_at TEXT,
@@ -458,7 +493,7 @@ const migrations = [
     vacancy_count, work_from_home_type, title, employer, employer_url, job_url, application_link, disciplines,
     deadline, salary, location, degree_required, starting, job_description, status, outcome, closed_at,
     suitability_score, suitability_reason, tailored_summary, tailored_headline, tailored_skills,
-    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, discovered_at, processed_at,
+    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, recommended_resume_id, recommended_resume_name, recommended_resume_score, selected_resume_id, selected_resume_name, selected_resume_score, resume_matches_json, discovered_at, processed_at,
     applied_at, created_at, updated_at
   )
   SELECT
@@ -469,7 +504,7 @@ const migrations = [
     vacancy_count, work_from_home_type, title, employer, employer_url, job_url, application_link, disciplines,
     deadline, salary, location, degree_required, starting, job_description, status, outcome, closed_at,
     suitability_score, suitability_reason, tailored_summary, tailored_headline, tailored_skills,
-    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, discovered_at, processed_at,
+    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, recommended_resume_id, recommended_resume_name, recommended_resume_score, selected_resume_id, selected_resume_name, selected_resume_score, resume_matches_json, discovered_at, processed_at,
     applied_at, created_at, updated_at
   FROM jobs`,
   `DROP TABLE IF EXISTS jobs`,
@@ -480,6 +515,7 @@ const migrations = [
   `CREATE INDEX IF NOT EXISTS idx_jobs_discovered_at ON jobs(discovered_at)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_status_discovered_at ON jobs(status, discovered_at)`,
   `CREATE INDEX IF NOT EXISTS idx_pipeline_runs_started_at ON pipeline_runs(started_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_latex_resumes_created_at ON latex_resumes(created_at)`,
   `CREATE INDEX IF NOT EXISTS idx_stage_events_application_id ON stage_events(application_id)`,
   `CREATE INDEX IF NOT EXISTS idx_stage_events_occurred_at ON stage_events(occurred_at)`,
   `CREATE INDEX IF NOT EXISTS idx_tasks_application_id ON tasks(application_id)`,
@@ -618,6 +654,15 @@ const migrations = [
 
   `CREATE INDEX IF NOT EXISTS idx_job_chat_messages_parent ON job_chat_messages(parent_message_id)`,
 
+  // Autofill columns for Chrome extension pre-generated fill plans
+  `ALTER TABLE jobs ADD COLUMN autofill_status TEXT`,
+  `ALTER TABLE jobs ADD COLUMN autofill_plan TEXT`,
+  `ALTER TABLE jobs ADD COLUMN autofill_error TEXT`,
+  `ALTER TABLE jobs ADD COLUMN autofill_prepared_at TEXT`,
+
+  // Cover letter path for tectonic-generated cover letter PDF
+  `ALTER TABLE jobs ADD COLUMN cover_letter_path TEXT`,
+
   // Backfill: Mark closed applications from latest stage event.
   `UPDATE jobs
    SET
@@ -664,6 +709,9 @@ for (const migration of migrations) {
         migration
           .toLowerCase()
           .includes("alter table stage_events add column") ||
+        migration
+          .toLowerCase()
+          .includes("alter table latex_resumes add column") ||
         migration
           .toLowerCase()
           .includes("alter table job_chat_messages add column") ||

@@ -96,6 +96,7 @@ export function usePipelineControls(
       topN: number;
       minSuitabilityScore: number;
       sources: JobSource[];
+      experiencePriorities?: import("@shared/types").ExperiencePriority[];
       analytics?: {
         mode?: string;
         country?: string;
@@ -119,6 +120,7 @@ export function usePipelineControls(
           topN: config.topN,
           minSuitabilityScore: config.minSuitabilityScore,
           sources: config.sources,
+          experiencePriorities: config.experiencePriorities,
         });
         toast.message("Pipeline started", {
           description: `Sources: ${config.sources.join(", ")}. This may take a few minutes.`,
@@ -187,6 +189,7 @@ export function usePipelineControls(
         topN: values.topN,
         minSuitabilityScore: values.minSuitabilityScore,
         sources: compatibleSources,
+        experiencePriorities: values.experiencePriorities,
         analytics: {
           mode: "automatic",
           country: values.country,

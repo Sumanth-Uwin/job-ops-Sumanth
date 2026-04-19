@@ -2,7 +2,7 @@ import {
   parseSearchCitiesSetting,
   serializeSearchCitiesSetting,
 } from "@shared/search-cities.js";
-import type { JobSource } from "@shared/types";
+import type { ExperiencePriority, JobSource } from "@shared/types";
 
 export type AutomaticPresetId = "fast" | "balanced" | "detailed";
 export type WorkplaceType = "remote" | "hybrid" | "onsite";
@@ -20,7 +20,20 @@ export interface AutomaticRunValues {
   country: string;
   cityLocations: string[];
   workplaceTypes: WorkplaceType[];
+  experiencePriorities?: ExperiencePriority[];
 }
+
+export const EXPERIENCE_PRIORITY_OPTIONS: Array<{
+  value: ExperiencePriority;
+  label: string;
+}> = [
+  { value: "entry_level", label: "Entry level" },
+  { value: "1_2_years", label: "1-2 years" },
+  { value: "3_plus_years", label: "3+ years" },
+  { value: "4_5_years", label: "4-5 years" },
+  { value: "5_plus_years", label: "5+ years" },
+  { value: "8_plus_years", label: "8+ years" },
+];
 
 export interface AutomaticPresetValues {
   topN: number;

@@ -23,9 +23,14 @@ vi.mock("@server/services/scorer", () => ({
   scoreJobSuitability: vi.fn(),
 }));
 
-vi.mock("@server/services/visa-sponsors/index", () => ({
-  searchSponsors: vi.fn(),
-  calculateSponsorMatchSummary: vi.fn(),
+vi.mock("@server/services/job-scoring", () => ({
+  resolveJobScoringEnhancements: vi.fn().mockResolvedValue({
+    sponsorMatchScore: 0,
+    sponsorMatchNames: undefined,
+    recommendedResumeId: undefined,
+    recommendedResumeName: undefined,
+    recommendedResumeScore: undefined,
+  }),
 }));
 
 vi.mock("../progress", () => ({
@@ -43,7 +48,7 @@ describe("scoreJobsStep auto-skip behavior", () => {
     const jobsRepo = await import("@server/repositories/jobs");
     const settingsRepo = await import("@server/repositories/settings");
     const scorer = await import("@server/services/scorer");
-    const visaSponsors = await import("@server/services/visa-sponsors/index");
+    const jobScoring = await import("@server/services/job-scoring");
 
     vi.mocked(jobsRepo.getUnscoredDiscoveredJobs).mockResolvedValue([
       createJob({
@@ -60,10 +65,12 @@ describe("scoreJobsStep auto-skip behavior", () => {
       score: 40,
       reason: "Low fit",
     });
-    vi.mocked(visaSponsors.searchSponsors).mockResolvedValue([]);
-    vi.mocked(visaSponsors.calculateSponsorMatchSummary).mockReturnValue({
+    vi.mocked(jobScoring.resolveJobScoringEnhancements).mockResolvedValue({
       sponsorMatchScore: 0,
-      sponsorMatchNames: null,
+      sponsorMatchNames: undefined,
+      recommendedResumeId: undefined,
+      recommendedResumeName: undefined,
+      recommendedResumeScore: undefined,
     });
   });
 

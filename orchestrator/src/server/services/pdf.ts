@@ -8,8 +8,16 @@ import { join } from "node:path";
 import { logger } from "@infra/logger";
 import { getSetting } from "@server/repositories/settings";
 import { settingsRegistry } from "@shared/settings-registry";
-import type { PdfRenderer } from "@shared/types";
+import type { PdfRenderer, ResumeProfile } from "@shared/types";
 import { getDataDir } from "../config/dataDir";
+import { renderLatexPdf } from "./resume-renderer/latex";
+import type {
+  LatexResumeContactItem,
+  LatexResumeDocument,
+  LatexResumeEntry,
+  LatexResumeSkillGroup,
+} from "./resume-renderer/types";
+import { getProfile } from "./profile";
 import { renderResumePdf } from "./resume-renderer";
 import {
   deleteResume as deleteRxResume,
@@ -46,6 +54,234 @@ async function resolvePdfRenderer(): Promise<PdfRenderer> {
     settingsRegistry.pdfRenderer.parse(storedValue ?? undefined) ??
     settingsRegistry.pdfRenderer.default()
   );
+}
+
+function parseSelectedProjectIds(selectedProjectIds?: string | null): Set<string> | null {
+  if (selectedProjectIds === null || selectedProjectIds === undefined) {
+    return null;
+  }
+
+  const ids = selectedProjectIds
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  return new Set(ids);
+}
+
+function normalizeText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
+function parseSkillGroups(
+  skills: TailoredPdfContent["skills"],
+  profile: ResumeProfile,
+): LatexResumeSkillGroup[] {
+  if (Array.isArray(skills) && skills.length > 0) {
+    return skills
+      .map((skillGroup) => ({
+        name: skillGroup.name?.trim(),
+        keywords: Array.isArray(skillGroup.keywords)
+          ? skillGroup.keywords
+              .map((keyword) => keyword?.trim())
+              .filter((keyword): keyword is string => Boolean(keyword))
+          : [],
+      }))
+      .filter(
+        (skillGroup): skillGroup is LatexResumeSkillGroup =>
+          Boolean(skillGroup.name),
+      )
+      .map((skillGroup) => ({
+        name: skillGroup.name,
+        keywords: skillGroup.keywords,
+      }));
+  }
+
+  const profileSkills = profile.sections?.skills?.items ?? [];
+  return profileSkills
+    .filter((item) => item?.visible !== false)
+    .map((item) => ({
+      name: item.name?.trim(),
+      keywords: Array.isArray(item.keywords)
+        ? item.keywords
+            .map((keyword) => keyword?.trim())
+            .filter((keyword): keyword is string => Boolean(keyword))
+        : [],
+    }))
+    .filter(
+      (skillGroup): skillGroup is LatexResumeSkillGroup =>
+        Boolean(skillGroup.name),
+    )
+    .map((skillGroup) => ({
+      name: skillGroup.name,
+      keywords: skillGroup.keywords,
+    }));
+}
+
+function parseBulletLines(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+
+  return value
+    .split(/\n+/)
+    .map((line) => line.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter(Boolean);
+}
+
+function mapExperienceEntries(profile: ResumeProfile): LatexResumeEntry[] {
+  const items = profile.sections?.experience?.items ?? [];
+  const entries: LatexResumeEntry[] = [];
+
+  for (const item of items) {
+    if (!item || item.visible === false) continue;
+
+    const title = normalizeText(item.company);
+    if (!title) continue;
+
+    const subtitleParts = [
+      normalizeText(item.position),
+      normalizeText(item.location),
+    ].filter((part): part is string => Boolean(part));
+
+    entries.push({
+      title,
+      subtitle: subtitleParts.length > 0 ? subtitleParts.join(" | ") : null,
+      date: normalizeText(item.date),
+      bullets: parseBulletLines(item.summary),
+    });
+  }
+
+  return entries;
+}
+
+function mapEducationEntries(profile: ResumeProfile): LatexResumeEntry[] {
+  const educationSection = (profile.sections?.education as
+    | {
+        items?: Array<{
+          institution?: string;
+          area?: string;
+          studyType?: string;
+          date?: string;
+          summary?: string;
+          visible?: boolean;
+        }>;
+      }
+    | undefined);
+  const items = educationSection?.items ?? [];
+
+  const entries: LatexResumeEntry[] = [];
+
+  for (const item of items) {
+    if (!item || item.visible === false) continue;
+
+    const title = normalizeText(item.institution);
+    if (!title) continue;
+
+    const study = normalizeText(item.studyType);
+    const area = normalizeText(item.area);
+    const subtitle = study && area ? `${study} in ${area}` : study ?? area;
+
+    entries.push({
+      title,
+      subtitle,
+      date: normalizeText(item.date),
+      bullets: parseBulletLines(item.summary),
+    });
+  }
+
+  return entries;
+}
+
+function mapProjectEntries(
+  profile: ResumeProfile,
+  selectedProjectIds?: string | null,
+): LatexResumeEntry[] {
+  const selectedIds = parseSelectedProjectIds(selectedProjectIds);
+  const items = profile.sections?.projects?.items ?? [];
+
+  const entries: LatexResumeEntry[] = [];
+
+  for (const item of items) {
+    if (!item || item.visible === false) continue;
+    if (selectedIds && !selectedIds.has(item.id)) continue;
+
+    const title = normalizeText(item.name);
+    if (!title) continue;
+
+    const keywordSummary = Array.isArray(item.keywords)
+      ? item.keywords
+          .map((keyword) => keyword?.trim())
+          .filter((keyword): keyword is string => Boolean(keyword))
+          .join(", ")
+      : null;
+
+    entries.push({
+      title,
+      subtitle: keywordSummary || normalizeText(item.description),
+      date: normalizeText(item.date),
+      bullets: parseBulletLines(item.summary || item.description),
+      url: normalizeText(item.url),
+    });
+  }
+
+  return entries;
+}
+
+function buildLatexContactItems(profile: ResumeProfile): LatexResumeContactItem[] {
+  const basics = profile.basics;
+  const items: LatexResumeContactItem[] = [];
+
+  const phone = normalizeText(basics?.phone);
+  if (phone) items.push({ text: phone });
+
+  const email = normalizeText(basics?.email);
+  if (email) items.push({ text: email, url: `mailto:${email}` });
+
+  const website = normalizeText(basics?.url);
+  if (website) items.push({ text: website, url: website });
+
+  for (const profileItem of basics?.profiles ?? []) {
+    const url = normalizeText(profileItem.url);
+    if (!url) continue;
+    items.push({
+      text:
+        normalizeText(profileItem.network) ??
+        normalizeText(profileItem.username) ??
+        url,
+      url,
+    });
+  }
+
+  return items;
+}
+
+function buildLatexDocument(args: {
+  profile: ResumeProfile;
+  tailoredContent: TailoredPdfContent;
+  selectedProjectIds?: string | null;
+}): LatexResumeDocument {
+  const { profile, tailoredContent, selectedProjectIds } = args;
+
+  return {
+    name:
+      normalizeText(profile.basics?.name) ??
+      normalizeText(profile.basics?.label) ??
+      "Resume",
+    headline:
+      normalizeText(tailoredContent.headline) ??
+      normalizeText(profile.basics?.headline) ??
+      normalizeText(profile.basics?.label),
+    contactItems: buildLatexContactItems(profile),
+    summary:
+      normalizeText(tailoredContent.summary) ??
+      normalizeText(profile.sections?.summary?.content) ??
+      normalizeText(profile.basics?.summary),
+    experience: mapExperienceEntries(profile),
+    education: mapEducationEntries(profile),
+    projects: mapProjectEntries(profile, selectedProjectIds),
+    skillGroups: parseSkillGroups(tailoredContent.skills, profile),
+  };
 }
 
 async function downloadRxResumePdf(
@@ -126,6 +362,32 @@ export async function generatePdf(
       await mkdir(OUTPUT_DIR, { recursive: true });
     }
 
+    const profileSource = (await getSetting("profileSource")) ?? "rxresume";
+    const outputPath = join(OUTPUT_DIR, `resume_${jobId}.pdf`);
+
+    if (renderer === "latex" && profileSource === "latex") {
+      const profile = await getProfile();
+      const document = buildLatexDocument({
+        profile,
+        tailoredContent,
+        selectedProjectIds,
+      });
+
+      await renderLatexPdf({
+        document,
+        outputPath,
+        jobId,
+      });
+
+      logger.info("PDF generated successfully", {
+        jobId,
+        outputPath,
+        renderer,
+        profileSource,
+      });
+      return { success: true, pdfPath: outputPath };
+    }
+
     const { resumeId: baseResumeId } =
       await getConfiguredRxResumeBaseResumeId();
     if (!baseResumeId) {
@@ -163,7 +425,6 @@ export async function generatePdf(
       throw err;
     }
 
-    const outputPath = join(OUTPUT_DIR, `resume_${jobId}.pdf`);
     if (renderer === "latex") {
       await renderResumePdf({
         preparedResume,

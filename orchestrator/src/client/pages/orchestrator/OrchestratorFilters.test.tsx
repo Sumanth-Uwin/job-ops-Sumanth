@@ -67,6 +67,24 @@ describe("OrchestratorFilters", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /search jobs/i }));
     expect(props.onOpenCommandBar).toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /newest posted/i }));
+    expect(props.onSortChange).toHaveBeenCalledWith({
+      key: "datePosted",
+      direction: "desc",
+    });
+  });
+
+  it("toggles newest posted back to the default sort on second click", () => {
+    const { props } = renderFilters({
+      sort: { key: "datePosted", direction: "desc" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /newest posted/i }));
+    expect(props.onSortChange).toHaveBeenCalledWith({
+      key: "score",
+      direction: "desc",
+    });
   });
 
   it("updates source, sponsor, salary range, and sort from the drawer", async () => {
@@ -97,6 +115,13 @@ describe("OrchestratorFilters", () => {
       mode: "between",
       min: null,
       max: null,
+    });
+
+    fireEvent.click(screen.getByRole("combobox", { name: "Sort field" }));
+    fireEvent.click(await screen.findByText("Posted"));
+    expect(props.onSortChange).toHaveBeenCalledWith({
+      key: "datePosted",
+      direction: "desc",
     });
 
     fireEvent.click(screen.getByRole("combobox", { name: "Sort field" }));

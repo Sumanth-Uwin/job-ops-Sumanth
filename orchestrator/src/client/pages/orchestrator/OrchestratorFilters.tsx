@@ -1,7 +1,7 @@
 import { KbdHint } from "@client/components/KbdHint";
 import { getDisplayKey, SHORTCUTS } from "@client/lib/shortcut-map";
 import type { JobSource } from "@shared/types.js";
-import { Filter, Search } from "lucide-react";
+import { ArrowDownWideNarrow, Filter, Search } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -76,6 +76,7 @@ const salaryModeOptions: Array<{
 ];
 
 const sortFieldOrder: JobSort["key"][] = [
+  "datePosted",
   "score",
   "discoveredAt",
   "salary",
@@ -84,6 +85,7 @@ const sortFieldOrder: JobSort["key"][] = [
 ];
 
 const sortFieldLabels: Record<JobSort["key"], string> = {
+  datePosted: "Posted",
   score: "Score",
   discoveredAt: "Discovered",
   salary: "Salary",
@@ -94,7 +96,7 @@ const sortFieldLabels: Record<JobSort["key"], string> = {
 const getDirectionOptions = (
   key: JobSort["key"],
 ): Array<{ value: JobSort["direction"]; label: string }> => {
-  if (key === "discoveredAt") {
+  if (key === "discoveredAt" || key === "datePosted") {
     return [
       { value: "desc", label: "newest first" },
       { value: "asc", label: "oldest first" },
@@ -154,6 +156,8 @@ export const OrchestratorFilters: React.FC<OrchestratorFiltersProps> = ({
   const showSalaryMax =
     salaryFilter.mode === "at_most" || salaryFilter.mode === "between";
   const commandShortcutLabel = getDisplayKey(SHORTCUTS.search);
+  const isNewestPostedActive =
+    sort.key === "datePosted" && sort.direction === "desc";
 
   return (
     <Tabs
@@ -498,6 +502,29 @@ export const OrchestratorFilters: React.FC<OrchestratorFiltersProps> = ({
               </div>
             </SheetContent>
           </Sheet>
+
+          <Button
+            type="button"
+            variant={isNewestPostedActive ? "secondary" : "ghost"}
+            size="sm"
+            onClick={() =>
+              onSortChange(
+                isNewestPostedActive
+                  ? {
+                      key: "score",
+                      direction: "desc",
+                    }
+                  : {
+                      key: "datePosted",
+                      direction: "desc",
+                    },
+              )
+            }
+            className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground w-auto"
+          >
+            <ArrowDownWideNarrow className="h-3.5 w-3.5" />
+            Newest Posted
+          </Button>
         </div>
       </div>
     </Tabs>

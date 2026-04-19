@@ -59,6 +59,16 @@ vi.mock("@server/services/scorer", () => ({
   scoreJobSuitability: vi.fn(),
 }));
 
+vi.mock("@server/services/job-scoring", () => ({
+  resolveJobScoringEnhancements: vi.fn().mockResolvedValue({
+    sponsorMatchScore: 0,
+    sponsorMatchNames: undefined,
+    recommendedResumeId: undefined,
+    recommendedResumeName: undefined,
+    recommendedResumeScore: undefined,
+  }),
+}));
+
 vi.mock("@server/services/profile", () => ({
   getProfile: vi.fn().mockResolvedValue({}),
   clearProfileCache: vi.fn(),

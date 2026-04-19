@@ -1,5 +1,7 @@
 import { logger } from "@infra/logger";
 import type { ResumeProfile } from "@shared/types";
+import { getSetting } from "@server/repositories/settings";
+import { getStoredLatexProfile } from "./local-profile";
 import { getResume, RxResumeAuthConfigError } from "./rxresume";
 import { getConfiguredRxResumeBaseResumeId } from "./rxresume/baseResumeId";
 
@@ -16,6 +18,19 @@ let cachedResumeId: string | null = null;
  * @throws Error if rxresumeBaseResumeId is not configured or API call fails.
  */
 export async function getProfile(forceRefresh = false): Promise<ResumeProfile> {
+  const profileSource = (await getSetting("profileSource")) ?? "rxresume";
+
+  if (profileSource === "latex") {
+    const storedLatexProfile = await getStoredLatexProfile();
+    if (!storedLatexProfile?.profile) {
+      throw new Error(
+        "Local LaTeX profile is not configured. Upload and save a LaTeX resume first.",
+      );
+    }
+
+    return storedLatexProfile.profile;
+  }
+
   const { resumeId: rxresumeBaseResumeId } =
     await getConfiguredRxResumeBaseResumeId();
 

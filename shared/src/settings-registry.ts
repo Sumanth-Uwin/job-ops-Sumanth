@@ -7,6 +7,8 @@ import {
   type ChatStyleManualLanguage,
   PDF_RENDERER_VALUES,
   type PdfRenderer,
+  PROFILE_SOURCE_VALUES,
+  type ProfileSource,
   type ResumeProjectsSettings,
 } from "./types/settings";
 
@@ -43,6 +45,7 @@ function normalizeLlmProviderOrNull(raw: string | undefined): string | null {
 
 export const DEFAULT_GEMINI_MODEL = "google/gemini-3-flash-preview";
 export const DEFAULT_OPENAI_MODEL = "gpt-5.4-mini";
+export const DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-4-6";
 
 export function getDefaultModelForProvider(
   provider: string | null | undefined,
@@ -62,6 +65,11 @@ export function getDefaultModelForProvider(
   if (normalizedProvider === "gemini") {
     return DEFAULT_GEMINI_MODEL;
   }
+
+  if (normalizedProvider === "anthropic") {
+    return DEFAULT_ANTHROPIC_MODEL;
+  }
+
   return DEFAULT_GEMINI_MODEL;
 }
 
@@ -130,6 +138,7 @@ const parseChatStyleManualLanguageOrNull = createEnumParser(
   CHAT_STYLE_MANUAL_LANGUAGE_VALUES,
 );
 const parsePdfRendererOrNull = createEnumParser(PDF_RENDERER_VALUES);
+const parseProfileSourceOrNull = createEnumParser(PROFILE_SOURCE_VALUES);
 
 const WORKPLACE_TYPE_VALUES = ["remote", "hybrid", "onsite"] as const;
 const parseWorkplaceTypesOrNull = createEnumArrayParser(WORKPLACE_TYPE_VALUES);
@@ -163,6 +172,7 @@ export const settingsRegistry = {
       (v) => (typeof v === "string" ? normalizeLlmProviderOrNull(v) : v),
       z
         .enum([
+          "anthropic",
           "openrouter",
           "lmstudio",
           "ollama",
@@ -251,6 +261,14 @@ export const settingsRegistry = {
       return raw === "v4" || raw === "v5" ? raw : null;
     },
     serialize: (value: "v4" | "v5" | null | undefined): string | null =>
+      value ?? null,
+  },
+  profileSource: {
+    kind: "typed" as const,
+    schema: z.enum(PROFILE_SOURCE_VALUES),
+    default: (): ProfileSource => "rxresume",
+    parse: parseProfileSourceOrNull,
+    serialize: (value: ProfileSource | null | undefined): string | null =>
       value ?? null,
   },
   pdfRenderer: {

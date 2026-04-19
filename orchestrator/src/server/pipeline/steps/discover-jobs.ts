@@ -8,6 +8,7 @@ import {
   formatCountryLabel,
   isSourceAllowedForCountry,
   normalizeCountryKey,
+  SUPPORTED_COUNTRY_KEYS,
 } from "@shared/location-support.js";
 import { normalizeStringArray } from "@shared/normalize-string-array.js";
 import {
@@ -75,6 +76,90 @@ function filterJobsByRequestedCities(args: {
       return matchesRequestedCity(job.location, requestedCity);
     }),
   );
+}
+
+const GENERIC_REMOTE_LOCATION_PATTERNS = [
+  /\bremote\b/,
+  /\banywhere\b/,
+  /\bworldwide\b/,
+  /\bglobal\b/,
+  /\bdistributed\b/,
+];
+
+const COUNTRY_LOCATION_HINTS: Record<string, string[]> = {
+  canada: ["canada"],
+  "united states": ["united states", "usa", "u s a", "us", "u s"],
+  "united kingdom": [
+    "united kingdom",
+    "uk",
+    "u k",
+    "england",
+    "scotland",
+    "wales",
+    "northern ireland",
+  ],
+};
+
+function normalizeLocationForCountryMatch(
+  value: string | null | undefined,
+): string {
+  return value
+    ?.trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim() ?? "";
+}
+
+function getCountryLocationHints(country: string): string[] {
+  const normalizedCountry = normalizeCountryKey(country);
+  const explicitHints = COUNTRY_LOCATION_HINTS[normalizedCountry] ?? [];
+  const formattedLabel = formatCountryLabel(normalizedCountry);
+
+  return Array.from(
+    new Set(
+      [normalizedCountry, formattedLabel.toLowerCase(), ...explicitHints]
+        .map((value) => normalizeLocationForCountryMatch(value))
+        .filter(Boolean),
+    ),
+  );
+}
+
+function locationMatchesSelectedCountry(
+  job: CreateJobInput,
+  selectedCountry: string,
+): boolean {
+  const normalizedLocation = normalizeLocationForCountryMatch(job.location);
+  if (!normalizedLocation) return true;
+
+  const selectedCountryKey = normalizeCountryKey(selectedCountry);
+  const selectedCountryHints = getCountryLocationHints(selectedCountryKey);
+  if (
+    selectedCountryHints.some((hint) => normalizedLocation.includes(hint)) ||
+    GENERIC_REMOTE_LOCATION_PATTERNS.some((pattern) =>
+      pattern.test(normalizedLocation),
+    )
+  ) {
+    return true;
+  }
+
+  const matchedOtherCountry = SUPPORTED_COUNTRY_KEYS.some((countryKey) => {
+    const normalizedCountryKey = normalizeCountryKey(countryKey);
+    if (normalizedCountryKey === selectedCountryKey) return false;
+    return getCountryLocationHints(normalizedCountryKey).some((hint) =>
+      normalizedLocation.includes(hint),
+    );
+  });
+
+  return !matchedOtherCountry;
+}
+
+function filterJobsBySelectedCountry(args: {
+  jobs: CreateJobInput[];
+  selectedCountry: string;
+}): CreateJobInput[] {
+  const { jobs, selectedCountry } = args;
+  return jobs.filter((job) => locationMatchesSelectedCountry(job, selectedCountry));
 }
 
 export async function discoverJobsStep(args: {
@@ -308,16 +393,33 @@ export async function discoverJobsStep(args: {
     });
   }
 
+  const countryFilteredJobs = filterJobsBySelectedCountry({
+    jobs: cityFilteredJobs,
+    selectedCountry,
+  });
+  const countryFilteredOutCount =
+    cityFilteredJobs.length - countryFilteredJobs.length;
+
+  if (countryFilteredOutCount > 0) {
+    logger.info("Dropped discovered jobs that clearly mismatched selected country", {
+      step: "discover-jobs",
+      droppedCount: countryFilteredOutCount,
+      selectedCountry,
+      selectedCountryLabel: formatCountryLabel(selectedCountry),
+    });
+  }
+
   const blockedCompanyKeywords = parseBlockedCompanyKeywords(
     settings.blockedCompanyKeywords,
   );
   const blockedKeywordsLowerCase = blockedCompanyKeywords.map((value) =>
     value.toLowerCase(),
   );
-  const filteredDiscoveredJobs = cityFilteredJobs.filter(
+  const filteredDiscoveredJobs = countryFilteredJobs.filter(
     (job) => !isBlockedEmployer(job.employer, blockedKeywordsLowerCase),
   );
-  const droppedCount = cityFilteredJobs.length - filteredDiscoveredJobs.length;
+  const droppedCount =
+    countryFilteredJobs.length - filteredDiscoveredJobs.length;
 
   if (droppedCount > 0) {
     const blockedCompanyKeywordsPreview = blockedCompanyKeywords.slice(0, 10);

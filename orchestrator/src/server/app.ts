@@ -216,7 +216,17 @@ export function createBasicAuthGuard() {
 export function createApp() {
   const app = express();
   const authGuard = createBasicAuthGuard();
-  const corsMiddleware = cors();
+  const corsMiddleware = cors({
+    origin: (origin, cb) => {
+      // Allow Chrome extensions and local dev
+      if (!origin || origin.startsWith("chrome-extension://") || origin.startsWith("http://localhost")) {
+        cb(null, true);
+      } else {
+        cb(null, true); // allow all for local tool
+      }
+    },
+    credentials: true,
+  });
 
   const handleTracerRedirect = async (
     req: express.Request,

@@ -76,6 +76,7 @@ export const defaultStatusToken = {
 export type FilterTab = "ready" | "discovered" | "applied" | "all";
 
 export type SortKey =
+  | "datePosted"
   | "discoveredAt"
   | "score"
   | "salary"
@@ -104,6 +105,7 @@ export interface JobSort {
 export const DEFAULT_SORT: JobSort = { key: "score", direction: "desc" };
 
 export const sortLabels: Record<JobSort["key"], string> = {
+  datePosted: "Posted",
   discoveredAt: "Discovered",
   score: "Score",
   salary: "Salary",
@@ -112,6 +114,7 @@ export const sortLabels: Record<JobSort["key"], string> = {
 };
 
 export const defaultSortDirection: Record<JobSort["key"], SortDirection> = {
+  datePosted: "desc",
   discoveredAt: "desc",
   score: "desc",
   salary: "desc",

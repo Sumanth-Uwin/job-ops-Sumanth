@@ -74,6 +74,7 @@ export const ReadyPanel: React.FC<ReadyPanelProps> = ({
   const [mode, setMode] = useState<PanelMode>("ready");
   const [isMarkingApplied, setIsMarkingApplied] = useState(false);
   const [isRegenerating, setIsRegenerating] = useState(false);
+  const [isGeneratingCoverLetter, setIsGeneratingCoverLetter] = useState(false);
   const [isEditDetailsOpen, setIsEditDetailsOpen] = useState(false);
   const { isRescoring, rescoreJob } = useRescoreJob(onJobUpdated);
   const [catalog, setCatalog] = useState<ResumeProjectCatalogItem[]>([]);
@@ -117,6 +118,9 @@ export const ReadyPanel: React.FC<ReadyPanelProps> = ({
   // Compute derived values
   const pdfHref = job
     ? `/pdfs/resume_${job.id}.pdf?v=${encodeURIComponent(job.updatedAt)}`
+    : "#";
+  const coverLetterHref = job?.coverLetterPath
+    ? `/pdfs/cover-letter_${job.id}.pdf?v=${encodeURIComponent(job.updatedAt)}`
     : "#";
 
   const jobLink = job ? job.applicationLink || job.jobUrl : "#";
@@ -239,6 +243,31 @@ export const ReadyPanel: React.FC<ReadyPanelProps> = ({
       toast.error(message);
     } finally {
       setIsRegenerating(false);
+    }
+  }, [job, onJobUpdated]);
+
+  const handleGenerateCoverLetter = useCallback(async () => {
+    if (!job) return;
+    try {
+      setIsGeneratingCoverLetter(true);
+      await api.generateCoverLetter(job.id);
+      trackProductEvent("jobs_job_action_completed", {
+        action: "generate_cover_letter",
+        result: "success",
+        from_status: job.status,
+      });
+      toast.success("Cover letter generated");
+      await onJobUpdated();
+    } catch (error) {
+      trackProductEvent("jobs_job_action_completed", {
+        action: "generate_cover_letter",
+        result: "error",
+        from_status: job.status,
+      });
+      const message = error instanceof Error ? error.message : "Failed to generate cover letter";
+      toast.error(message);
+    } finally {
+      setIsGeneratingCoverLetter(false);
     }
   }, [job, onJobUpdated]);
 
@@ -381,21 +410,72 @@ export const ReadyPanel: React.FC<ReadyPanelProps> = ({
             triggerClassName="h-9 w-full justify-center gap-1 px-2 text-xs"
           />
 
-          {/* Download PDF - primary artifact action */}
-          <Button
-            asChild
-            variant="outline"
-            className="h-9 w-full gap-1 px-2 text-xs"
-          >
-            <a
-              href={pdfHref}
-              download={`${safeFilenamePart(personName || "Unknown")}_${safeFilenamePart(job.employer || "Unknown")}.pdf`}
+          {/* PDF button: Generate PDF → Generating... → Download PDF */}
+          {job.pdfPath && !isRegenerating ? (
+            <Button
+              asChild
+              variant="outline"
+              className="h-9 w-full gap-1 px-2 text-xs"
             >
-              <Download className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Download PDF</span>
-              <KbdHint shortcut="d" className="ml-auto" />
-            </a>
-          </Button>
+              <a
+                href={pdfHref}
+                download={`${safeFilenamePart(personName || "Unknown")}_${safeFilenamePart(job.employer || "Unknown")}.pdf`}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Download PDF</span>
+                <KbdHint shortcut="d" className="ml-auto" />
+              </a>
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              className="h-9 w-full gap-1 px-2 text-xs"
+              onClick={handleRegenerate}
+              disabled={isRegenerating}
+            >
+              {isRegenerating ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {isRegenerating ? "Generating..." : "Generate PDF"}
+              </span>
+            </Button>
+          )}
+
+          {/* Cover Letter button: Generate → Generating... → Download */}
+          {job.coverLetterPath && !isGeneratingCoverLetter ? (
+            <Button
+              asChild
+              variant="outline"
+              className="h-9 w-full gap-1 px-2 text-xs"
+            >
+              <a
+                href={coverLetterHref}
+                download={`${safeFilenamePart(personName || "Unknown")}_${safeFilenamePart(job.employer || "Unknown")}_CoverLetter.pdf`}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Download Cover Letter</span>
+              </a>
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              className="h-9 w-full gap-1 px-2 text-xs"
+              onClick={handleGenerateCoverLetter}
+              disabled={isGeneratingCoverLetter}
+            >
+              {isGeneratingCoverLetter ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {isGeneratingCoverLetter ? "Generating..." : "Generate Cover Letter"}
+              </span>
+            </Button>
+          )}
 
           {/* Open job - to verify before applying */}
           <OpenJobListingButton

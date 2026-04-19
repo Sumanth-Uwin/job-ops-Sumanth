@@ -1,6 +1,7 @@
 import { useSettings } from "@client/hooks/useSettings";
 import type { Job } from "@shared/types.js";
 import {
+  CheckCircle2,
   ChevronUp,
   Edit2,
   Loader2,
@@ -24,10 +25,16 @@ import { KbdHint } from "../KbdHint";
 import { OpenJobListingButton } from "../OpenJobListingButton";
 import { CollapsibleSection } from "./CollapsibleSection";
 import { getRenderableJobDescription } from "./helpers";
+import { ResumeMatchesPanel } from "./ResumeMatchesPanel";
 
 interface DecideModeProps {
   job: Job;
-  onTailor: () => void;
+  onGenerateCoverLetter: () => void;
+  isGeneratingCoverLetter: boolean;
+  onApply: () => void;
+  isApplying: boolean;
+  onMoveToReady: () => void;
+  isMovingToReady: boolean;
   onSkip: () => void;
   isSkipping: boolean;
   onRescore: () => void;
@@ -38,7 +45,12 @@ interface DecideModeProps {
 
 export const DecideMode: React.FC<DecideModeProps> = ({
   job,
-  onTailor,
+  onGenerateCoverLetter,
+  isGeneratingCoverLetter,
+  onApply,
+  isApplying,
+  onMoveToReady,
+  isMovingToReady,
   onSkip,
   isSkipping,
   onRescore,
@@ -68,6 +80,34 @@ export const DecideMode: React.FC<DecideModeProps> = ({
             />
           ) : null}
           <Button
+            size="default"
+            onClick={onApply}
+            disabled={isApplying}
+            className="flex-1 h-11 text-sm bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30 border border-emerald-500/30 sm:h-10 sm:text-xs"
+          >
+            {isApplying ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <CheckCircle2 className="mr-2 h-4 w-4" />
+            )}
+            Mark Applied
+            <KbdHint shortcut="a" className="ml-1.5" />
+          </Button>
+          <Button
+            variant="outline"
+            size="default"
+            onClick={onMoveToReady}
+            disabled={isMovingToReady}
+            className="flex-1 h-11 text-sm sm:h-10 sm:text-xs"
+          >
+            {isMovingToReady ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <CheckCircle2 className="mr-2 h-4 w-4" />
+            )}
+            Move to Ready
+          </Button>
+          <Button
             variant="outline"
             size="default"
             onClick={onSkip}
@@ -84,12 +124,16 @@ export const DecideMode: React.FC<DecideModeProps> = ({
           </Button>
           <Button
             size="default"
-            onClick={onTailor}
+            onClick={onGenerateCoverLetter}
+            disabled={isGeneratingCoverLetter}
             className="flex-1 h-11 text-sm bg-primary/90 hover:bg-primary sm:h-10 sm:text-xs shadow-sm"
           >
-            <Sparkles className="mr-2 h-4 w-4" />
-            Start Tailoring
-            <KbdHint shortcut="t" className="ml-1.5" />
+            {isGeneratingCoverLetter ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Sparkles className="mr-2 h-4 w-4" />
+            )}
+            Tailor Cover Letter
           </Button>
         </div>
       </div>
@@ -98,6 +142,7 @@ export const DecideMode: React.FC<DecideModeProps> = ({
 
       <div className="flex-1 py-6 space-y-6 overflow-y-auto">
         <FitAssessment job={job} />
+        <ResumeMatchesPanel job={job} />
         <TailoredSummary job={job} />
 
         <CollapsibleSection

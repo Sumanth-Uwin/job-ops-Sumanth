@@ -312,6 +312,78 @@ describe("discoverJobsStep", () => {
     ).toBe(true);
   });
 
+  it("drops discovered jobs whose locations clearly point to another country", async () => {
+    const settingsRepo = await import("@server/repositories/settings");
+    const registryModule = await import("@server/extractors/registry");
+
+    const jobspyManifest = {
+      id: "jobspy",
+      displayName: "JobSpy",
+      providesSources: ["indeed", "linkedin", "glassdoor"],
+      run: vi.fn().mockResolvedValue({
+        success: true,
+        jobs: [
+          {
+            source: "linkedin",
+            title: "Engineer - Canada",
+            employer: "Maple",
+            location: "Toronto, ON, Canada",
+            jobUrl: "https://example.com/ca-1",
+          },
+          {
+            source: "linkedin",
+            title: "Engineer - UK",
+            employer: "Brit",
+            location: "London, UK",
+            jobUrl: "https://example.com/uk-1",
+          },
+          {
+            source: "linkedin",
+            title: "Engineer - US",
+            employer: "Stars",
+            location: "Remote (US)",
+            jobUrl: "https://example.com/us-1",
+          },
+          {
+            source: "linkedin",
+            title: "Engineer - Remote",
+            employer: "Anywhere",
+            location: "Remote",
+            jobUrl: "https://example.com/remote-1",
+          },
+        ],
+      }),
+    };
+
+    vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+      searchTerms: JSON.stringify(["engineer"]),
+      jobspyCountryIndeed: "canada",
+    } as any);
+
+    vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
+      manifests: new Map([["jobspy", jobspyManifest as any]]),
+      manifestBySource: new Map([
+        ["indeed", jobspyManifest as any],
+        ["linkedin", jobspyManifest as any],
+        ["glassdoor", jobspyManifest as any],
+      ]),
+      availableSources: ["indeed", "linkedin", "glassdoor"],
+    } as any);
+
+    const result = await discoverJobsStep({
+      mergedConfig: {
+        ...baseConfig,
+        sources: ["linkedin"],
+      },
+    });
+
+    expect(result.discoveredJobs).toHaveLength(2);
+    expect(result.discoveredJobs.map((job) => job.jobUrl)).toEqual([
+      "https://example.com/ca-1",
+      "https://example.com/remote-1",
+    ]);
+  });
+
   it("tracks source completion counters across source transitions", async () => {
     const settingsRepo = await import("@server/repositories/settings");
     const jobsRepo = await import("@server/repositories/jobs");

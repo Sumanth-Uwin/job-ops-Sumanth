@@ -1,10 +1,22 @@
 import type { ExtractorSourceId } from "../extractors";
 import type { Job, JobStatus } from "./jobs";
 
+export const EXPERIENCE_PRIORITY_VALUES = [
+  "entry_level",
+  "1_2_years",
+  "3_plus_years",
+  "4_5_years",
+  "5_plus_years",
+  "8_plus_years",
+] as const;
+
+export type ExperiencePriority = (typeof EXPERIENCE_PRIORITY_VALUES)[number];
+
 export interface PipelineConfig {
   topN: number; // Number of top jobs to process
   minSuitabilityScore: number; // Minimum score to auto-process
   sources: ExtractorSourceId[]; // Job sources to crawl
+  experiencePriorities?: ExperiencePriority[];
   outputDir: string; // Directory for generated PDFs
   enableCrawling?: boolean;
   enableScoring?: boolean;

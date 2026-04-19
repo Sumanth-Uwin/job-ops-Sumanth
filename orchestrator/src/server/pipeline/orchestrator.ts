@@ -7,7 +7,10 @@
  * 3. Leave all jobs in "discovered" for manual processing
  */
 
-import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { logger } from "@infra/logger";
 import { trackServerProductEvent } from "@infra/product-analytics";
 import { runWithRequestContext } from "@infra/request-context";
@@ -16,7 +19,6 @@ import { getDataDir } from "../config/dataDir";
 import * as jobsRepo from "../repositories/jobs";
 import * as pipelineRepo from "../repositories/pipeline";
 import { getSetting } from "../repositories/settings";
-import { generatePdf } from "../services/pdf";
 import { getProfile } from "../services/profile";
 import { pickProjectIdsForJob } from "../services/projectSelection";
 import {
@@ -125,6 +127,7 @@ export async function runPipeline(
       ensureNotCancelled();
       const { unprocessedJobs, scoredJobs } = await scoreJobsStep({
         profile,
+        experiencePriorities: mergedConfig.experiencePriorities,
         shouldCancel: () => cancelRequestedAt !== null,
       });
 
@@ -156,6 +159,8 @@ export async function runPipeline(
         jobsDiscovered: created,
         jobsProcessed: processedCount,
       });
+
+      exportQueueInBackground();
 
       await notifyPipelineWebhookStep("pipeline.completed", {
         pipelineRunId: pipelineRun.id,
@@ -220,6 +225,26 @@ export async function runPipeline(
       cancelRequestedAt = null;
     }
   });
+}
+
+function exportQueueInBackground(): void {
+  const scriptPath = resolve(
+    dirname(fileURLToPath(import.meta.url)),
+    "../../../../export-queue.mjs",
+  );
+  if (!existsSync(scriptPath)) {
+    logger.warn("export-queue.mjs not found, skipping queue export", {
+      scriptPath,
+    });
+    return;
+  }
+  const child = spawn(process.execPath, [scriptPath], {
+    detached: true,
+    stdio: "ignore",
+    env: { ...process.env },
+  });
+  child.unref();
+  logger.info("Queue export started in background", { scriptPath });
 }
 
 export type ProcessJobOptions = {
@@ -326,7 +351,7 @@ export async function summarizeJob(
 }
 
 /**
- * Step 2: Generate PDF using current summary and project selection.
+ * Step 2: Mark job as ready (PDF generated on demand by user).
  */
 export async function generateFinalPdf(
   jobId: string,
@@ -337,58 +362,14 @@ export async function generateFinalPdf(
 }> {
   return runWithRequestContext({ jobId }, async () => {
     const jobLogger = logger.child({ jobId });
-    jobLogger.info("Generating final PDF");
+    jobLogger.info("Marking job as ready");
     try {
       const job = await jobsRepo.getJobById(jobId);
       if (!job) return { success: false, error: "Job not found" };
 
-      // Mark as processing
-      await jobsRepo.updateJob(job.id, { status: "processing" });
-
-      const pdfResult = await generatePdf(
-        job.id,
-        {
-          summary: job.tailoredSummary || "",
-          headline: job.tailoredHeadline || "",
-          skills: job.tailoredSkills ? JSON.parse(job.tailoredSkills) : [],
-        },
-        job.jobDescription || "",
-        undefined, // deprecated baseResumePath parameter
-        job.selectedProjectIds,
-        {
-          tracerLinksEnabled: job.tracerLinksEnabled,
-          requestOrigin: options?.requestOrigin ?? null,
-          tracerCompanyName: job.employer ?? null,
-        },
-      );
-
-      if (!pdfResult.success) {
-        // Revert status if failed
-        await jobsRepo.updateJob(job.id, { status: "discovered" });
-        return { success: false, error: pdfResult.error };
-      }
-
-      await jobsRepo.updateJob(job.id, {
-        status: "ready",
-        pdfPath: pdfResult.pdfPath,
-      });
+      await jobsRepo.updateJob(job.id, { status: "ready" });
 
       const analyticsOrigin = options?.analyticsOrigin ?? "move_to_ready";
-      const generationKind = job.status === "ready" ? "regenerate" : "initial";
-      void trackServerProductEvent(
-        "resume_generated",
-        {
-          origin: analyticsOrigin,
-          generation_kind: generationKind,
-          tracer_links_enabled: job.tracerLinksEnabled,
-          has_tailored_summary: Boolean(job.tailoredSummary),
-          has_tailored_skills: Boolean(job.tailoredSkills),
-        },
-        {
-          requestOrigin: options?.requestOrigin ?? null,
-          urlPath: "/jobs",
-        },
-      );
 
       if (job.status !== "ready") {
         void trackServerProductEvent(
@@ -407,7 +388,7 @@ export async function generateFinalPdf(
       return { success: true };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown error";
-      jobLogger.error("PDF generation failed", error);
+      jobLogger.error("Move to ready failed", error);
       return { success: false, error: message };
     }
   });

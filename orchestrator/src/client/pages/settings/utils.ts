@@ -20,6 +20,7 @@ export const formatSecretHint = (hint: string | null) =>
   hint ? `${hint}********` : "Not set";
 
 export const LLM_PROVIDERS = [
+  "anthropic",
   "openrouter",
   "lmstudio",
   "ollama",
@@ -36,6 +37,7 @@ export const LLM_MODEL_SUGGESTION_PROVIDERS = [
 ] as const;
 
 export const LLM_PROVIDER_LABELS: Record<LlmProviderId, string> = {
+  anthropic: "Anthropic (Claude)",
   openrouter: "OpenRouter",
   lmstudio: "LM Studio",
   ollama: "Ollama",
@@ -45,6 +47,7 @@ export const LLM_PROVIDER_LABELS: Record<LlmProviderId, string> = {
 };
 
 const PROVIDERS_WITH_API_KEY = new Set<LlmProviderId>([
+  "anthropic",
   "openrouter",
   "openai",
   "openai_compatible",
@@ -58,6 +61,7 @@ const PROVIDERS_WITH_BASE_URL = new Set<LlmProviderId>([
 ]);
 
 const PROVIDER_HINTS: Record<LlmProviderId, string> = {
+  anthropic: "Anthropic uses the Claude API directly with your API key.",
   openrouter:
     "OpenRouter uses your API key and supports model routing across providers.",
   lmstudio: "LM Studio runs locally via its OpenAI-compatible server.",
@@ -69,6 +73,7 @@ const PROVIDER_HINTS: Record<LlmProviderId, string> = {
 };
 
 const PROVIDER_KEY_HELPERS: Record<LlmProviderId, string> = {
+  anthropic: "Create a key at console.anthropic.com",
   openrouter: "Create a key at openrouter.ai",
   lmstudio: "No API key required for LM Studio",
   ollama: "No API key required for Ollama",

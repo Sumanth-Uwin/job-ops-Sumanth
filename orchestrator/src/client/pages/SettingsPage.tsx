@@ -23,6 +23,7 @@ import { ModelSettingsSection } from "@client/pages/settings/components/ModelSet
 import { PromptTemplatesSection } from "@client/pages/settings/components/PromptTemplatesSection";
 import { ReactiveResumeSection } from "@client/pages/settings/components/ReactiveResumeSection";
 import { ScoringSettingsSection } from "@client/pages/settings/components/ScoringSettingsSection";
+import { ResumesSettingsSection } from "@client/pages/settings/components/ResumesSettingsSection";
 import { TracerLinksSettingsSection } from "@client/pages/settings/components/TracerLinksSettingsSection";
 import { WebhooksSection } from "@client/pages/settings/components/WebhooksSection";
 import {
@@ -135,6 +136,7 @@ type SettingsSectionId =
   | "chat"
   | "prompt-templates"
   | "scoring"
+  | "resumes"
   | "reactive-resume"
   | "webhooks"
   | "tracer-links"
@@ -146,6 +148,7 @@ type SettingsSectionId =
 type SettingsGroupId =
   | "ai"
   | "scoring"
+  | "resumes"
   | "integrations"
   | "accounts"
   | "display"
@@ -199,8 +202,29 @@ const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
         id: "scoring",
         label: "Rules & Filters",
         description:
-          "Salary penalties, thresholds, keywords, and scorer hints.",
-        searchTerms: ["threshold", "salary", "keywords", "instructions"],
+          "Salary penalties, thresholds, keywords, scorer hints, and stored resumes.",
+        searchTerms: [
+          "threshold",
+          "salary",
+          "keywords",
+          "instructions",
+          "resume",
+          "latex",
+          "pdf",
+        ],
+      },
+    ],
+  },
+  {
+    id: "resumes",
+    label: "Resumes",
+    items: [
+      {
+        id: "resumes",
+        label: "Resumes",
+        description:
+          "Upload zipped LaTeX resumes, inspect source files, and open compiled PDF previews.",
+        searchTerms: ["resume", "latex", "zip", "pdf", "files", "upload"],
       },
     ],
   },
@@ -311,6 +335,7 @@ const SECTION_FIELD_MAP: Record<
     "blockedCompanyKeywords",
     "scoringInstructions",
   ],
+  resumes: [],
   "reactive-resume": [
     "pdfRenderer",
     "rxresumeMode",
@@ -1487,6 +1512,8 @@ export const SettingsPage: React.FC = () => {
           scoring.scoringInstructions.effective
           ? { label: "Customized", variant: "outline" as const }
           : { label: "Default rules", variant: "secondary" as const };
+      case "resumes":
+        return { label: "Library", variant: "secondary" as const };
       case "reactive-resume":
         return hasRxResumeAccess
           ? { label: "Connected", variant: "outline" as const }
@@ -1595,6 +1622,11 @@ export const SettingsPage: React.FC = () => {
           isSaving={isSaving}
           layoutMode="panel"
         />
+      );
+      break;
+    case "resumes":
+      activeSectionContent = (
+        <ResumesSettingsSection disabled={isLoading || isSaving} />
       );
       break;
     case "webhooks":

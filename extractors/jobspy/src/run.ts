@@ -164,14 +164,14 @@ export async function runJobSpy(
     .join(",");
 
   const searchTerms = resolveSearchTerms(options);
+  const countryIndeed =
+    options.countryIndeed ?? process.env.JOBSPY_COUNTRY_INDEED ?? "Canada";
   const locations = resolveSearchCities({
     list: options.locations,
     single: options.location,
     env: process.env.JOBSPY_LOCATION,
-    fallback: "UK",
+    fallback: countryIndeed,
   });
-  const countryIndeed =
-    options.countryIndeed ?? process.env.JOBSPY_COUNTRY_INDEED ?? "UK";
   if (searchTerms.length === 0) {
     return { success: true, jobs: [] };
   }
@@ -224,7 +224,7 @@ export async function runJobSpy(
                   200,
               ),
               JOBSPY_HOURS_OLD: String(
-                options.hoursOld ?? process.env.JOBSPY_HOURS_OLD ?? 72,
+                options.hoursOld ?? process.env.JOBSPY_HOURS_OLD ?? 24,
               ),
               JOBSPY_COUNTRY_INDEED: countryIndeed,
               JOBSPY_LINKEDIN_FETCH_DESCRIPTION: String(

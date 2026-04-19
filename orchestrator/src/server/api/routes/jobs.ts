@@ -35,6 +35,10 @@ import {
   simulateSummarizeJob,
 } from "@server/services/demo-simulator";
 import { getProfile } from "@server/services/profile";
+import { generateCoverLetterTectonic } from "@server/services/cover-letter-tectonic";
+import { generateHtmlResumePdf } from "@server/services/pdf-html";
+import { resolveJobScoringEnhancements } from "@server/services/job-scoring";
+import { listResumeMatchesForJob } from "@server/services/resume-recommendation";
 import { scoreJobSuitability } from "@server/services/scorer";
 import { getTracerReadiness } from "@server/services/tracer-links";
 import * as visaSponsors from "@server/services/visa-sponsors/index";
@@ -174,9 +178,16 @@ const updateJobSchema = z.object({
     }),
   selectedProjectIds: z.string().optional(),
   pdfPath: z.string().optional(),
+  coverLetterPath: z.string().optional(),
   tracerLinksEnabled: z.boolean().optional(),
   sponsorMatchScore: z.number().min(0).max(100).optional(),
   sponsorMatchNames: z.string().optional(),
+  recommendedResumeId: z.string().nullable().optional(),
+  recommendedResumeName: z.string().nullable().optional(),
+  recommendedResumeScore: z.number().min(0).max(100).nullable().optional(),
+  selectedResumeId: z.string().nullable().optional(),
+  selectedResumeName: z.string().nullable().optional(),
+  selectedResumeScore: z.number().min(0).max(100).nullable().optional(),
 });
 
 function isJobUrlConflictError(error: unknown): boolean {
@@ -448,10 +459,24 @@ async function executeJobActionForJob(
         })();
 
     const { score, reason } = await scoreJobSuitability(job, profile);
+    const {
+      sponsorMatchScore,
+      sponsorMatchNames,
+      recommendedResumeId,
+      recommendedResumeName,
+      recommendedResumeScore,
+      resumeMatches,
+    } = await resolveJobScoringEnhancements(job);
 
     const updated = await jobsRepo.updateJob(job.id, {
       suitabilityScore: score,
       suitabilityReason: reason,
+      sponsorMatchScore,
+      sponsorMatchNames,
+      recommendedResumeId,
+      recommendedResumeName,
+      recommendedResumeScore,
+      resumeMatches,
     });
     if (!updated) {
       throw new AppError({
@@ -870,6 +895,22 @@ jobsRouter.post("/:id/process", async (req: Request, res: Response) => {
   ok(res, result.job);
 });
 
+jobsRouter.post("/:id/generate-pdf", async (req: Request, res: Response) => {
+  const job = await jobsRepo.getJobById(req.params.id);
+  if (!job) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found" });
+
+  try {
+    const result = await generateHtmlResumePdf(job);
+    if (!result.success) return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message: result.error ?? "PDF generation failed" });
+    const updatedJob = await jobsRepo.updateJob(job.id, { pdfPath: result.pdfPath ?? undefined });
+    return ok(res, updatedJob);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "PDF generation failed";
+    logger.error("generate-pdf failed", { jobId: job.id, error: message });
+    return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message });
+  }
+});
+
 jobsRouter.post("/:id/skip", async (req: Request, res: Response) => {
   const result = await executeJobActionForJob("skip", req.params.id);
   if (!result.ok) return fail(res, mapJobActionFailure(result));
@@ -1256,6 +1297,52 @@ jobsRouter.post("/:id/generate-pdf", async (req: Request, res: Response) => {
     fail(res, toAppError(error));
   }
 });
+
+jobsRouter.get("/:id/resume-matches", async (req: Request, res: Response) => {
+  try {
+    const job = await jobsRepo.getJobById(req.params.id);
+    if (!job) {
+      return fail(res, notFound("Job not found"));
+    }
+
+    if (job.resumeMatches && job.resumeMatches.length > 0) {
+      return ok(res, { matches: job.resumeMatches });
+    }
+
+    const useAi =
+      req.query.mode === "ai" ||
+      req.query.ai === "1" ||
+      req.query.ai === "true";
+    const matches = await listResumeMatchesForJob(job, { useAi });
+    await jobsRepo.updateJob(job.id, { resumeMatches: matches });
+    ok(res, { matches });
+  } catch (error) {
+    fail(res, toAppError(error));
+  }
+});
+
+/**
+ * POST /api/jobs/:id/generate-cover-letter - Generate tailored cover letter PDF via tectonic
+ */
+jobsRouter.post(
+  "/:id/generate-cover-letter",
+  async (req: Request, res: Response) => {
+    try {
+      const job = await jobsRepo.getJobById(req.params.id);
+      if (!job) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found" });
+
+      const result = await generateCoverLetterTectonic(job);
+      if (!result.success) {
+        return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message: result.error ?? "Failed to generate cover letter" });
+      }
+
+      const updatedJob = await jobsRepo.updateJob(job.id, { coverLetterPath: result.pdfPath ?? undefined });
+      ok(res, updatedJob);
+    } catch (error) {
+      fail(res, toAppError(error));
+    }
+  },
+);
 
 /**
  * POST /api/jobs/:id/apply - Mark a job as applied

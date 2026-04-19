@@ -109,6 +109,18 @@ export const compareJobs = (a: JobListItem, b: JobListItem, sort: JobSort) => {
       value = compareNumber(aDate, bDate);
       break;
     }
+    case "datePosted": {
+      const aDate = dateValue(a.datePosted);
+      const bDate = dateValue(b.datePosted);
+      if (aDate == null && bDate == null) {
+        value = 0;
+        break;
+      }
+      if (aDate == null) return 1;
+      if (bDate == null) return -1;
+      value = compareNumber(aDate, bDate);
+      break;
+    }
     default:
       value = 0;
   }

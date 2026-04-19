@@ -3,6 +3,7 @@
  */
 
 import { Router } from "express";
+import { autofillRouter } from "./routes/autofill";
 import { backupRouter } from "./routes/backup";
 import { databaseRouter } from "./routes/database";
 import { demoRouter } from "./routes/demo";
@@ -22,6 +23,7 @@ import { webhookRouter } from "./routes/webhook";
 
 export const apiRouter = Router();
 
+apiRouter.use("/autofill", autofillRouter);
 apiRouter.use("/jobs", jobsRouter);
 apiRouter.use("/jobs/:id/chat", ghostwriterRouter);
 apiRouter.use("/demo", demoRouter);

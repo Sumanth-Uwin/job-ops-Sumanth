@@ -23,7 +23,10 @@ import {
 import * as pipelineRepo from "@server/repositories/pipeline";
 import { simulatePipelineRun } from "@server/services/demo-simulator";
 import { PIPELINE_EXTRACTOR_SOURCE_IDS } from "@shared/extractors";
-import type { PipelineStatusResponse } from "@shared/types";
+import {
+  EXPERIENCE_PRIORITY_VALUES,
+  type PipelineStatusResponse,
+} from "@shared/types";
 import { type Request, type Response, Router } from "express";
 import { z } from "zod";
 
@@ -113,6 +116,16 @@ const runPipelineSchema = z.object({
       ),
     )
     .min(1)
+    .optional(),
+  experiencePriorities: z
+    .array(
+      z.enum(
+        EXPERIENCE_PRIORITY_VALUES as unknown as [
+          (typeof EXPERIENCE_PRIORITY_VALUES)[number],
+          ...(typeof EXPERIENCE_PRIORITY_VALUES)[number][],
+        ],
+      ),
+    )
     .optional(),
 });
 

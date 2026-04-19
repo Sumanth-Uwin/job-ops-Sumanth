@@ -4,7 +4,8 @@
 
 import { logger } from "@infra/logger";
 import { getDefaultPromptTemplate } from "@shared/prompt-template-definitions.js";
-import type { Job } from "@shared/types";
+import type { ExperiencePriority, Job } from "@shared/types";
+import { applyExperiencePriorityAdjustment } from "./experience-priority";
 import { LlmService } from "./llm/service";
 import type { JsonSchemaDefinition } from "./llm/types";
 import { stripMarkdownCodeFences } from "./llm/utils/json";
@@ -90,6 +91,7 @@ function applySalaryPenalty(
 export async function scoreJobSuitability(
   job: Job,
   profile: Record<string, unknown>,
+  options?: { experiencePriorities?: ExperiencePriority[] },
 ): Promise<SuitabilityResult> {
   const [model, settings] = await Promise.all([
     resolveLlmModel("scoring"),
@@ -123,7 +125,7 @@ export async function scoreJobSuitability(
     return mockScore(job, {
       penalizeMissingSalary: settings.penalizeMissingSalary.value,
       missingSalaryPenalty: settings.missingSalaryPenalty.value,
-    });
+    }, options);
   }
 
   const { score, reason } = result.data;
@@ -136,7 +138,7 @@ export async function scoreJobSuitability(
     return mockScore(job, {
       penalizeMissingSalary: settings.penalizeMissingSalary.value,
       missingSalaryPenalty: settings.missingSalaryPenalty.value,
-    });
+    }, options);
   }
 
   const clampedScore = Math.min(100, Math.max(0, Math.round(score)));
@@ -148,10 +150,12 @@ export async function scoreJobSuitability(
     missingSalaryPenalty: settings.missingSalaryPenalty.value,
   });
 
-  return {
+  return applyExperiencePriorityAdjustment({
+    job,
     score: penaltyResult.score,
     reason: penaltyResult.reason,
-  };
+    preferences: options?.experiencePriorities,
+  });
 }
 
 /**
@@ -309,6 +313,7 @@ function sanitizeProfileForPrompt(
 async function mockScore(
   job: Job,
   settings: { penalizeMissingSalary: boolean; missingSalaryPenalty: number },
+  options?: { experiencePriorities?: ExperiencePriority[] },
 ): Promise<SuitabilityResult> {
   // Simple keyword-based scoring as fallback
   const jd = (job.jobDescription || "").toLowerCase();
@@ -353,10 +358,12 @@ async function mockScore(
   // Apply salary penalty if enabled
   const penaltyResult = applySalaryPenalty(job, score, baseReason, settings);
 
-  return {
+  return applyExperiencePriorityAdjustment({
+    job,
     score: penaltyResult.score,
     reason: penaltyResult.reason,
-  };
+    preferences: options?.experiencePriorities,
+  });
 }
 
 /**

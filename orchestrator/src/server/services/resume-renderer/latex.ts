@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "@infra/logger";
 import { sanitizeUnknown } from "@infra/sanitize";
@@ -39,6 +40,25 @@ function resolveTemplatePath(): string {
 const TEMPLATE_PATH = resolveTemplatePath();
 const TECTONIC_TIMEOUT_MS = 120_000;
 const OUTPUT_FILENAME = "resume.pdf";
+
+function resolveTectonicBinary(): string {
+  const fromEnv = process.env.TECTONIC_BIN?.trim();
+  if (fromEnv) return fromEnv;
+
+  const cwd = process.cwd();
+  const candidates =
+    basename(cwd) === "orchestrator"
+      ? [join(cwd, "..", "tectonic.exe"), join(cwd, "tectonic.exe")]
+      : [join(cwd, "tectonic.exe"), join(cwd, "orchestrator", "tectonic.exe")];
+
+  for (const candidate of candidates.map((path) => resolve(path))) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return "tectonic";
+}
 
 function normalizeText(value: string): string {
   return value
@@ -225,8 +245,8 @@ function buildLatexDocument(
 
 function truncateOutput(value: string): string {
   const trimmed = value.trim();
-  if (trimmed.length <= 1200) return trimmed;
-  return `${trimmed.slice(0, 1200)}…(truncated ${trimmed.length - 1200} chars)`;
+  if (trimmed.length <= 4000) return trimmed;
+  return `${trimmed.slice(0, 4000)}...(truncated ${trimmed.length - 4000} chars)`;
 }
 
 async function runTectonic(args: {
@@ -234,7 +254,7 @@ async function runTectonic(args: {
   texPath: string;
   jobId: string;
 }): Promise<void> {
-  const binary = process.env.TECTONIC_BIN?.trim() || "tectonic";
+  const binary = resolveTectonicBinary();
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(binary, ["--outdir", args.cwd, args.texPath], {
@@ -360,12 +380,104 @@ export async function renderLatexPdf(args: {
   await latexResumeRenderer.render(args);
 }
 
+export async function compileLatexSourceToPdf(args: {
+  source: string;
+  outputPath: string;
+  jobId: string;
+}): Promise<void> {
+  const tempDir = await mkdtemp(
+    join(tmpdir(), `job-ops-latex-source-${args.jobId}-`),
+  );
+  const texPath = join(tempDir, "document.tex");
+  const compiledPdfPath = join(tempDir, "document.pdf");
+
+  try {
+    await writeFile(texPath, args.source, "utf8");
+    await runTectonic({ cwd: tempDir, texPath, jobId: args.jobId });
+    await copyFile(compiledPdfPath, args.outputPath);
+
+    logger.info("Rendered LaTeX source PDF", {
+      jobId: args.jobId,
+      outputPath: args.outputPath,
+    });
+  } catch (error) {
+    logger.error("Failed to render LaTeX source PDF", {
+      jobId: args.jobId,
+      outputPath: args.outputPath,
+      error,
+    });
+    throw error;
+  } finally {
+    await rm(tempDir, { recursive: true, force: true }).catch(
+      (cleanupError) => {
+        logger.warn("Failed to cleanup temporary LaTeX source render directory", {
+          jobId: args.jobId,
+          tempDir,
+          error: cleanupError,
+        });
+      },
+    );
+  }
+}
+
+export async function compileLatexProjectToPdf(args: {
+  files: Array<{ path: string; content: string }>;
+  entryFile: string;
+  outputPath: string;
+  jobId: string;
+}): Promise<void> {
+  const tempDir = await mkdtemp(
+    join(tmpdir(), `job-ops-latex-project-${args.jobId}-`),
+  );
+  const entryPath = join(tempDir, args.entryFile);
+  const compiledPdfPath = join(
+    tempDir,
+    `${basename(args.entryFile, ".tex") || "main"}.pdf`,
+  );
+
+  try {
+    for (const file of args.files) {
+      const filePath = join(tempDir, file.path);
+      await mkdir(dirname(filePath), { recursive: true });
+      await writeFile(filePath, file.content, "utf8");
+    }
+    await runTectonic({ cwd: tempDir, texPath: entryPath, jobId: args.jobId });
+    await copyFile(compiledPdfPath, args.outputPath);
+
+    logger.info("Rendered LaTeX project PDF", {
+      jobId: args.jobId,
+      outputPath: args.outputPath,
+      entryFile: args.entryFile,
+      fileCount: args.files.length,
+    });
+  } catch (error) {
+    logger.error("Failed to render LaTeX project PDF", {
+      jobId: args.jobId,
+      outputPath: args.outputPath,
+      entryFile: args.entryFile,
+      fileCount: args.files.length,
+      error,
+    });
+    throw error;
+  } finally {
+    await rm(tempDir, { recursive: true, force: true }).catch(
+      (cleanupError) => {
+        logger.warn("Failed to cleanup temporary LaTeX project render directory", {
+          jobId: args.jobId,
+          tempDir,
+          error: cleanupError,
+        });
+      },
+    );
+  }
+}
+
 export function getLatexTemplatePath(): string {
   return TEMPLATE_PATH;
 }
 
 export function getTectonicBinary(): string {
-  return process.env.TECTONIC_BIN?.trim() || "tectonic";
+  return resolveTectonicBinary();
 }
 
 export async function readLatexTemplate(): Promise<string> {

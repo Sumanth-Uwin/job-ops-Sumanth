@@ -35,6 +35,7 @@ import {
   type AutomaticPresetId,
   type AutomaticRunValues,
   calculateAutomaticEstimate,
+  EXPERIENCE_PRIORITY_OPTIONS,
   loadAutomaticRunMemory,
   normalizeWorkplaceTypes,
   parseCityLocationsInput,
@@ -45,6 +46,7 @@ import {
   type WorkplaceType,
 } from "./automatic-run";
 import { TokenizedInput } from "./TokenizedInput";
+import type { ExperiencePriority } from "@shared/types";
 
 interface AutomaticRunTabProps {
   open: boolean;
@@ -65,6 +67,7 @@ const DEFAULT_VALUES: AutomaticRunValues = {
   country: "united kingdom",
   cityLocations: [],
   workplaceTypes: ["remote", "hybrid", "onsite"],
+  experiencePriorities: EXPERIENCE_PRIORITY_OPTIONS.map((option) => option.value),
 };
 
 interface AutomaticRunFormValues {
@@ -75,6 +78,7 @@ interface AutomaticRunFormValues {
   cityLocations: string[];
   cityLocationDraft: string;
   workplaceTypes: WorkplaceType[];
+  experiencePriorities: ExperiencePriority[];
   searchTerms: string[];
   searchTermDraft: string;
 }
@@ -171,6 +175,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       cityLocations: [],
       cityLocationDraft: "",
       workplaceTypes: DEFAULT_VALUES.workplaceTypes,
+      experiencePriorities: DEFAULT_VALUES.experiencePriorities,
       searchTerms: DEFAULT_VALUES.searchTerms,
       searchTermDraft: "",
     },
@@ -183,6 +188,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
   const cityLocations = watch("cityLocations");
   const cityLocationDraft = watch("cityLocationDraft");
   const workplaceTypes = watch("workplaceTypes");
+  const experiencePriorities = watch("experiencePriorities");
   const searchTerms = watch("searchTerms");
   const searchTermDraft = watch("searchTermDraft");
 
@@ -237,6 +243,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       cityLocations: rememberedLocations,
       cityLocationDraft: "",
       workplaceTypes: rememberedWorkplaceTypes,
+      experiencePriorities: DEFAULT_VALUES.experiencePriorities,
       searchTerms: settings?.searchTerms?.value ?? DEFAULT_VALUES.searchTerms,
       searchTermDraft: "",
     });
@@ -257,6 +264,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       country: normalizedCountry || DEFAULT_VALUES.country,
       cityLocations,
       workplaceTypes: normalizeWorkplaceTypes(workplaceTypes),
+      experiencePriorities,
       searchTerms,
     };
   }, [
@@ -266,10 +274,12 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
     countryInput,
     cityLocations,
     workplaceTypes,
+    experiencePriorities,
     searchTerms,
   ]);
 
   const workplaceTypeSelectionInvalid = workplaceTypes.length === 0;
+  const experienceSelectionInvalid = experiencePriorities.length === 0;
 
   const isSourceAvailableForRun = useCallback(
     (source: JobSource) => {
@@ -338,7 +348,8 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
     isSaving ||
     compatiblePipelineSources.length === 0 ||
     values.searchTerms.length === 0 ||
-    workplaceTypeSelectionInvalid;
+    workplaceTypeSelectionInvalid ||
+    experienceSelectionInvalid;
 
   const toggleWorkplaceType = (
     workplaceType: WorkplaceType,
@@ -349,6 +360,20 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       : workplaceTypes.filter((value) => value !== workplaceType);
 
     setValue("workplaceTypes", next, { shouldDirty: true });
+  };
+
+  const toggleExperiencePriority = (
+    experiencePriority: ExperiencePriority,
+    checked: boolean,
+  ) => {
+    const next = checked
+      ? EXPERIENCE_PRIORITY_OPTIONS.map((option) => option.value).filter(
+          (value) =>
+            value === experiencePriority || experiencePriorities.includes(value),
+        )
+      : experiencePriorities.filter((value) => value !== experiencePriority);
+
+    setValue("experiencePriorities", next, { shouldDirty: true });
   };
 
   const applyPreset = (presetId: AutomaticPresetId) => {
@@ -494,6 +519,46 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
                           setValue("runBudget", event.target.value)
                         }
                       />
+                    </div>
+                    <div className="space-y-2 md:col-span-3">
+                      <Label>Experience priority</Label>
+                      <div className="flex flex-wrap gap-4">
+                        {EXPERIENCE_PRIORITY_OPTIONS.map((option) => {
+                          const checkboxId = `experience-priority-${option.value}`;
+                          const checked = experiencePriorities.includes(option.value);
+                          return (
+                            <div
+                              key={option.value}
+                              className="flex items-center gap-2"
+                            >
+                              <Checkbox
+                                id={checkboxId}
+                                checked={checked}
+                                onCheckedChange={(nextChecked) =>
+                                  toggleExperiencePriority(
+                                    option.value,
+                                    nextChecked === true,
+                                  )
+                                }
+                              />
+                              <label
+                                htmlFor={checkboxId}
+                                className="cursor-pointer text-sm font-medium"
+                              >
+                                {option.label}
+                              </label>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Checked ranges are used in this order when adjusting scores for experience requirements.
+                      </p>
+                      {experienceSelectionInvalid ? (
+                        <p className="text-xs text-destructive">
+                          Select at least one experience priority.
+                        </p>
+                      ) : null}
                     </div>
                     <div className="space-y-2 md:col-span-3">
                       <Label htmlFor="city-locations-input">Cities</Label>

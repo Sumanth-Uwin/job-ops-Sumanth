@@ -10,6 +10,7 @@ import { fail, ok } from "@infra/http";
 import { logger } from "@infra/logger";
 import { processJob } from "@server/pipeline/index";
 import * as jobsRepo from "@server/repositories/jobs";
+import { resolveJobScoringEnhancements } from "@server/services/job-scoring";
 import { inferManualJobDetails } from "@server/services/manualJob";
 import { getProfile } from "@server/services/profile";
 import { scoreJobSuitability } from "@server/services/scorer";
@@ -271,9 +272,23 @@ manualJobsRouter.post("/import", async (req: Request, res: Response) => {
           processedJob,
           profile,
         );
+        const {
+          sponsorMatchScore,
+          sponsorMatchNames,
+          recommendedResumeId,
+          recommendedResumeName,
+          recommendedResumeScore,
+          resumeMatches,
+        } = await resolveJobScoringEnhancements(processedJob);
         await jobsRepo.updateJob(processedJob.id, {
           suitabilityScore: score,
           suitabilityReason: reason,
+          sponsorMatchScore,
+          sponsorMatchNames,
+          recommendedResumeId,
+          recommendedResumeName,
+          recommendedResumeScore,
+          resumeMatches,
         });
       } catch (error) {
         logger.warn("Manual job scoring failed", {

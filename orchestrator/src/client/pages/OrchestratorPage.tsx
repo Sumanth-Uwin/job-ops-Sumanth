@@ -185,11 +185,13 @@ export const OrchestratorPage: React.FC = () => {
     canSkipSelected,
     canMoveSelected,
     canRescoreSelected,
+    canApplySelected,
     jobActionInFlight,
     toggleSelectJob,
     toggleSelectAll,
     clearSelection,
     runJobAction,
+    runApplySelected,
   } = useJobSelectionActions({
     activeJobs,
     activeTab,
@@ -435,10 +437,12 @@ export const OrchestratorPage: React.FC = () => {
         canMoveSelected={canMoveSelected}
         canSkipSelected={canSkipSelected}
         canRescoreSelected={canRescoreSelected}
+        canApplySelected={canApplySelected}
         jobActionInFlight={jobActionInFlight !== null}
         onMoveToReady={() => void runJobAction("move_to_ready")}
         onSkipSelected={() => void runJobAction("skip")}
         onRescoreSelected={() => void runJobAction("rescore")}
+        onApplySelected={() => void runApplySelected()}
         onClear={clearSelection}
       />
 

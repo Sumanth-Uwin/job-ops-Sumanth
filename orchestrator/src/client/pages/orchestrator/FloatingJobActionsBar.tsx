@@ -7,10 +7,12 @@ interface FloatingJobActionsBarProps {
   canMoveSelected: boolean;
   canSkipSelected: boolean;
   canRescoreSelected: boolean;
+  canApplySelected: boolean;
   jobActionInFlight: boolean;
   onMoveToReady: () => void;
   onSkipSelected: () => void;
   onRescoreSelected: () => void;
+  onApplySelected: () => void;
   onClear: () => void;
 }
 
@@ -19,10 +21,12 @@ export const FloatingJobActionsBar: React.FC<FloatingJobActionsBarProps> = ({
   canMoveSelected,
   canSkipSelected,
   canRescoreSelected,
+  canApplySelected,
   jobActionInFlight,
   onMoveToReady,
   onSkipSelected,
   onRescoreSelected,
+  onApplySelected,
   onClear,
 }) => {
   return (
@@ -40,6 +44,18 @@ export const FloatingJobActionsBar: React.FC<FloatingJobActionsBarProps> = ({
               {selectedCount} selected
             </div>
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              {canApplySelected && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="w-full sm:w-auto"
+                  disabled={jobActionInFlight}
+                  onClick={onApplySelected}
+                >
+                  Prepare Applications
+                </Button>
+              )}
               {canMoveSelected && (
                 <Button
                   type="button"

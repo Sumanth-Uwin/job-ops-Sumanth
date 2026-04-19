@@ -409,6 +409,7 @@ function normalizeProvider(
     }
     return "openai_compatible";
   }
+  if (normalized === "anthropic") return "anthropic";
   if (normalized === "openai") return "openai";
   if (normalized === "gemini") return "gemini";
   if (normalized === "lmstudio") return "lmstudio";

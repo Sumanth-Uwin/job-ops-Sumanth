@@ -2,6 +2,7 @@ import { ok, okWithMeta } from "@infra/http";
 import { logger } from "@infra/logger";
 import { isDemoMode } from "@server/config/demo";
 import { getSetting } from "@server/repositories/settings";
+import { getStoredLatexProfile } from "@server/services/local-profile";
 import { LlmService } from "@server/services/llm/service";
 import {
   getResume,
@@ -84,6 +85,21 @@ function normalizeLlmProviderValue(
  */
 async function validateResumeConfig(): Promise<ValidationResponse> {
   try {
+    const profileSource = (await getSetting("profileSource")) ?? "rxresume";
+
+    if (profileSource === "latex") {
+      const latexProfile = await getStoredLatexProfile();
+      if (!latexProfile?.profile) {
+        return {
+          valid: false,
+          message:
+            "No LaTeX profile saved. Upload your LaTeX resume and save the reviewed profile first.",
+        };
+      }
+
+      return { valid: true, message: null };
+    }
+
     // Check if rxresumeBaseResumeId is configured
     const { resumeId: rxresumeBaseResumeId } =
       await getConfiguredRxResumeBaseResumeId();

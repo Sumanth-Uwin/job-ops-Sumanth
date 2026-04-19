@@ -56,6 +56,8 @@ vi.mock("@client/hooks/useSettings", () => ({
 vi.mock("@client/api", () => ({
   rescoreJob: vi.fn(),
   skipJob: vi.fn(),
+  markAsApplied: vi.fn(),
+  generateCoverLetter: vi.fn(),
   processJob: vi.fn(),
   checkSponsor: vi.fn(),
 }));
@@ -168,6 +170,64 @@ describe("DiscoveredPanel", () => {
     expect(
       screen.getByRole("link", { name: /open job listing/i }),
     ).toHaveAttribute("href", "https://example.com/jobs/visit-me");
+  });
+
+  it("marks a discovered job as applied", async () => {
+    const onJobUpdated = vi.fn().mockResolvedValue(undefined);
+    const onJobMoved = vi.fn();
+    const job = createJob({ id: "job-applied", status: "discovered" });
+    vi.mocked(api.markAsApplied).mockResolvedValue({
+      ...job,
+      status: "applied",
+    } as Job);
+
+    render(
+      <MemoryRouter>
+        <DiscoveredPanel
+          job={job}
+          onJobUpdated={onJobUpdated}
+          onJobMoved={onJobMoved}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /mark applied/i }));
+
+    await waitFor(() =>
+      expect(api.markAsApplied).toHaveBeenCalledWith("job-applied"),
+    );
+    expect(onJobMoved).toHaveBeenCalledWith("job-applied");
+    expect(onJobUpdated).toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("Marked as applied");
+  });
+
+  it("generates a cover letter from the primary action", async () => {
+    const job = createJob({ id: "job-cover", status: "discovered" });
+    vi.mocked(api.generateCoverLetter).mockResolvedValue(
+      createJob({ id: "job-cover", status: "discovered", coverLetterPath: "/tmp/cover.pdf" }),
+    );
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+
+    render(
+      <MemoryRouter>
+        <DiscoveredPanel
+          job={job}
+          onJobUpdated={vi.fn()}
+          onJobMoved={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /tailor cover letter/i }),
+    );
+
+    await waitFor(() =>
+      expect(api.generateCoverLetter).toHaveBeenCalledWith("job-cover"),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Cover letter generated");
+    expect(openSpy).toHaveBeenCalled();
+    openSpy.mockRestore();
   });
 
   it("renders markdown formatting in the expanded job description when markdown rendering is enabled", () => {

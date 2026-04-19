@@ -38,6 +38,7 @@ import {
   prepareTailoredResumeForPdf,
   RxResumeAuthConfigError,
   resolveRxResumeMode,
+  validateResumeSchema,
   validateCredentials,
 } from "./index";
 import * as v4 from "./v4";
@@ -485,5 +486,167 @@ describe("rxresume adapter", () => {
         isVisibleInBase: false,
       },
     ]);
+  });
+
+  it("accepts a valid v5 payload even when the configured mode is v4", async () => {
+    mockSettings({
+      rxresumeMode: "v4",
+      rxresumeEmail: "user@example.com",
+      rxresumePassword: "pw",
+    });
+
+    const result = await validateResumeSchema({
+      basics: {
+        name: "Test User",
+        headline: "Engineer",
+        email: "test@example.com",
+        phone: "",
+        location: "",
+        website: { url: "", label: "" },
+        customFields: [],
+      },
+      picture: {},
+      summary: {
+        title: "Summary",
+        columns: 1,
+        hidden: false,
+        content: "",
+      },
+      sections: {
+        projects: {
+          title: "Projects",
+          columns: 1,
+          hidden: false,
+          items: [],
+        },
+        skills: {
+          title: "Skills",
+          columns: 1,
+          hidden: false,
+          items: [],
+        },
+      },
+      customSections: [],
+      metadata: {},
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      mode: "v5",
+    });
+  });
+
+  it("accepts a valid v4 payload even when the configured mode is v5", async () => {
+    mockSettings({
+      rxresumeMode: "v5",
+      rxresumeApiKey: "v5-key",
+    });
+
+    const result = await validateResumeSchema({
+      basics: {
+        name: "Test User",
+        headline: "Engineer",
+        email: "test@example.com",
+        phone: "",
+        location: "",
+        url: { href: "", label: "" },
+        customFields: [],
+        picture: {
+          url: "",
+          size: 64,
+          aspectRatio: 1,
+          borderRadius: 0,
+          effects: {
+            hidden: false,
+            border: false,
+            grayscale: false,
+          },
+        },
+      },
+      sections: {
+        summary: {
+          name: "Summary",
+          columns: 1,
+          visible: true,
+          id: "summary",
+          content: "",
+        },
+        awards: { name: "Awards", columns: 1, visible: true, id: "awards", items: [] },
+        certifications: {
+          name: "Certifications",
+          columns: 1,
+          visible: true,
+          id: "certifications",
+          items: [],
+        },
+        education: {
+          name: "Education",
+          columns: 1,
+          visible: true,
+          id: "education",
+          items: [],
+        },
+        experience: {
+          name: "Experience",
+          columns: 1,
+          visible: true,
+          id: "experience",
+          items: [],
+        },
+        volunteer: { name: "Volunteer", columns: 1, visible: true, id: "volunteer", items: [] },
+        interests: { name: "Interests", columns: 1, visible: true, id: "interests", items: [] },
+        languages: { name: "Languages", columns: 1, visible: true, id: "languages", items: [] },
+        profiles: { name: "Profiles", columns: 1, visible: true, id: "profiles", items: [] },
+        projects: { name: "Projects", columns: 1, visible: true, id: "projects", items: [] },
+        publications: {
+          name: "Publications",
+          columns: 1,
+          visible: true,
+          id: "publications",
+          items: [],
+        },
+        references: {
+          name: "References",
+          columns: 1,
+          visible: true,
+          id: "references",
+          items: [],
+        },
+        skills: { name: "Skills", columns: 1, visible: true, id: "skills", items: [] },
+        custom: { name: "Custom", columns: 1, visible: true, id: "custom", items: [] },
+      },
+      metadata: {
+        layout: [[["profiles", "summary"]]],
+        page: {
+          margin: 18,
+          format: "a4",
+          options: { breakLine: true, pageNumbers: true },
+        },
+        theme: {
+          background: "#ffffff",
+          text: "#000000",
+          primary: "#dc2626",
+        },
+        typography: {
+          font: {
+            family: "IBM Plex Serif",
+            subset: "latin",
+            variants: ["regular"],
+            size: 14,
+          },
+          lineHeight: 1.5,
+          hideIcons: false,
+          underlineLinks: true,
+        },
+        css: { value: "", visible: false },
+        notes: "",
+        template: "rhyhorn",
+      },
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      mode: "v4",
+    });
   });
 });

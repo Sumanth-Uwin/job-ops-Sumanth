@@ -38,6 +38,19 @@ GLASSDOOR_COUNTRY_TO_CITY = {
     "united states": "New York",
     "vietnam": "Ho Chi Minh City",
 }
+GLASSDOOR_REGION_TO_CITY = {
+    "alberta": "Calgary",
+    "british columbia": "Vancouver",
+    "manitoba": "Winnipeg",
+    "new brunswick": "Fredericton",
+    "newfoundland and labrador": "St. John's",
+    "newfoundland": "St. John's",
+    "nova scotia": "Halifax",
+    "ontario": "Toronto",
+    "prince edward island": "Charlottetown",
+    "quebec": "Montreal",
+    "saskatchewan": "Saskatoon",
+}
 
 
 def _env_str(name: str, default: str) -> str:
@@ -87,6 +100,46 @@ def _glassdoor_city_for_country(country_indeed: str, location: str) -> str | Non
     return GLASSDOOR_COUNTRY_TO_CITY.get(country_key)
 
 
+def _glassdoor_city_for_region(location: str) -> str | None:
+    location_key = _normalize_country_token(location)
+    return GLASSDOOR_REGION_TO_CITY.get(location_key)
+
+
+def _empty_jobs_frame() -> pd.DataFrame:
+    return pd.DataFrame()
+
+
+def _safe_scrape_for_sites(
+    *,
+    sites: list[str],
+    search_term: str,
+    location: str | None,
+    results_wanted: int,
+    hours_old: int,
+    country_indeed: str,
+    linkedin_fetch_description: bool,
+    is_remote: bool,
+) -> pd.DataFrame:
+    try:
+        return _scrape_for_sites(
+            sites=sites,
+            search_term=search_term,
+            location=location,
+            results_wanted=results_wanted,
+            hours_old=hours_old,
+            country_indeed=country_indeed,
+            linkedin_fetch_description=linkedin_fetch_description,
+            is_remote=is_remote,
+        )
+    except Exception as exc:
+        label = ",".join(sites)
+        print(
+            f"jobspy: {label} scrape failed for term='{search_term}'"
+            f" location='{location or ''}': {exc}"
+        )
+        return _empty_jobs_frame()
+
+
 def _scrape_for_sites(
     *,
     sites: list[str],
@@ -115,10 +168,10 @@ def _scrape_for_sites(
 def main() -> int:
     sites = _parse_sites(_env_str("JOBSPY_SITES", "indeed,linkedin"))
     search_term = _env_str("JOBSPY_SEARCH_TERM", "web developer")
-    location = _env_str("JOBSPY_LOCATION", "UK")
+    location = _env_str("JOBSPY_LOCATION", "Canada")
     results_wanted = _env_int("JOBSPY_RESULTS_WANTED", 200)
-    hours_old = _env_int("JOBSPY_HOURS_OLD", 72)
-    country_indeed = _env_str("JOBSPY_COUNTRY_INDEED", "UK")
+    hours_old = _env_int("JOBSPY_HOURS_OLD", 24)
+    country_indeed = _env_str("JOBSPY_COUNTRY_INDEED", "Canada")
     linkedin_fetch_description = _env_bool("JOBSPY_LINKEDIN_FETCH_DESCRIPTION", True)
     is_remote = _env_bool("JOBSPY_IS_REMOTE", False)
     term_index = _env_int("JOBSPY_TERM_INDEX", 1)
@@ -146,7 +199,7 @@ def main() -> int:
 
     if non_glassdoor_sites:
         frames.append(
-            _scrape_for_sites(
+            _safe_scrape_for_sites(
                 sites=non_glassdoor_sites,
                 search_term=search_term,
                 location=location,
@@ -159,6 +212,7 @@ def main() -> int:
         )
 
     if "glassdoor" in sites:
+        glassdoor_candidates: list[str] = []
         glassdoor_location = location
         if _is_country_level_location(location, country_indeed):
             # Glassdoor works best with city-level location terms.
@@ -173,18 +227,54 @@ def main() -> int:
                 print(
                     "jobspy: Glassdoor location matched country; keeping original location"
                 )
-        frames.append(
-            _scrape_for_sites(
+
+        regional_fallback_city = _glassdoor_city_for_region(location)
+        if regional_fallback_city and regional_fallback_city != glassdoor_location:
+            print(
+                "jobspy: Glassdoor location matched region; using city fallback "
+                f"({regional_fallback_city})"
+            )
+            glassdoor_candidates.append(regional_fallback_city)
+
+        if glassdoor_location and glassdoor_location.strip():
+            glassdoor_candidates.insert(0, glassdoor_location)
+        if location and location.strip() and location not in glassdoor_candidates:
+            glassdoor_candidates.append(location)
+
+        country_fallback_city = _glassdoor_city_for_country(country_indeed, country_indeed)
+        if (
+            country_fallback_city
+            and country_fallback_city not in glassdoor_candidates
+        ):
+            glassdoor_candidates.append(country_fallback_city)
+
+        glassdoor_frame = _empty_jobs_frame()
+        attempted_candidates: set[str] = set()
+        for candidate in glassdoor_candidates:
+            normalized_candidate = candidate.strip()
+            if not normalized_candidate or normalized_candidate in attempted_candidates:
+                continue
+            attempted_candidates.add(normalized_candidate)
+            glassdoor_frame = _safe_scrape_for_sites(
                 sites=["glassdoor"],
                 search_term=search_term,
-                location=glassdoor_location,
+                location=normalized_candidate,
                 results_wanted=results_wanted,
                 hours_old=hours_old,
                 country_indeed=country_indeed,
                 linkedin_fetch_description=linkedin_fetch_description,
                 is_remote=is_remote,
             )
-        )
+            if not glassdoor_frame.empty:
+                break
+
+        if glassdoor_frame.empty:
+            print(
+                "jobspy: Glassdoor returned no jobs after fallbacks "
+                f"for term='{search_term}'"
+            )
+
+        frames.append(glassdoor_frame)
 
     jobs = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 

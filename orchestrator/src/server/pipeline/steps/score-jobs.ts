@@ -1,8 +1,8 @@
 import { logger } from "@infra/logger";
 import * as jobsRepo from "@server/repositories/jobs";
 import * as settingsRepo from "@server/repositories/settings";
+import { resolveJobScoringEnhancements } from "@server/services/job-scoring";
 import { scoreJobSuitability } from "@server/services/scorer";
-import * as visaSponsors from "@server/services/visa-sponsors/index";
 import { asyncPool } from "@server/utils/async-pool";
 import type { Job } from "@shared/types";
 import { progressHelpers, updateProgress } from "../progress";
@@ -12,6 +12,7 @@ const SCORING_CONCURRENCY = 4;
 
 export async function scoreJobsStep(args: {
   profile: Record<string, unknown>;
+  experiencePriorities?: import("@shared/types").ExperiencePriority[];
   shouldCancel?: () => boolean;
 }): Promise<{ unprocessedJobs: Job[]; scoredJobs: ScoredJob[] }> {
   logger.info("Running scoring step");
@@ -63,23 +64,19 @@ export async function scoreJobsStep(args: {
         return;
       }
 
-      const { score, reason } = await scoreJobSuitability(job, args.profile);
+      const { score, reason } = await scoreJobSuitability(job, args.profile, {
+        experiencePriorities: args.experiencePriorities,
+      });
       if (args.shouldCancel?.()) return;
 
-      let sponsorMatchScore = 0;
-      let sponsorMatchNames: string | undefined;
-
-      if (job.employer) {
-        const sponsorResults = await visaSponsors.searchSponsors(job.employer, {
-          limit: 10,
-          minScore: 50,
-        });
-
-        const summary =
-          visaSponsors.calculateSponsorMatchSummary(sponsorResults);
-        sponsorMatchScore = summary.sponsorMatchScore;
-        sponsorMatchNames = summary.sponsorMatchNames ?? undefined;
-      }
+      const {
+        sponsorMatchScore,
+        sponsorMatchNames,
+        recommendedResumeId,
+        recommendedResumeName,
+        recommendedResumeScore,
+        resumeMatches,
+      } = await resolveJobScoringEnhancements(job);
 
       // Check if job should be auto-skipped based on score threshold
       const shouldAutoSkip =
@@ -93,6 +90,10 @@ export async function scoreJobsStep(args: {
         suitabilityReason: reason,
         sponsorMatchScore,
         sponsorMatchNames,
+        recommendedResumeId,
+        recommendedResumeName,
+        recommendedResumeScore,
+        resumeMatches,
         ...(shouldAutoSkip ? { status: "skipped" } : {}),
       });
 

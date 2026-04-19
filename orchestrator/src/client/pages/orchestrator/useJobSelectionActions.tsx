@@ -10,6 +10,7 @@ import { trackProductEvent } from "@/lib/analytics";
 import type { FilterTab } from "./constants";
 import { JobActionProgressToast } from "./JobActionProgressToast";
 import {
+  canApply,
   canMoveToReady,
   canRescore,
   canSkip,
@@ -62,6 +63,10 @@ export function useJobSelectionActions({
   );
   const canRescoreSelected = useMemo(
     () => canRescore(selectedJobs),
+    [selectedJobs],
+  );
+  const canApplySelected = useMemo(
+    () => canApply(selectedJobs),
     [selectedJobs],
   );
 
@@ -278,15 +283,36 @@ export function useJobSelectionActions({
     [activeTab, selectedJobIds, loadJobs],
   );
 
+  const runApplySelected = useCallback(async () => {
+    const jobIds = selectedJobs.map((j) => j.id);
+    try {
+      await api.prepareAutofill(jobIds);
+      toast.success(
+        `Preparing ${jobIds.length} application${jobIds.length !== 1 ? "s" : ""}`,
+        {
+          description:
+            "Plans are generating in the background. Open the JobOps extension on each job form when ready.",
+          duration: 8000,
+        },
+      );
+    } catch {
+      toast.error("Could not start preparation", {
+        description: "Make sure the JobOps server is running.",
+      });
+    }
+  }, [selectedJobs]);
+
   return {
     selectedJobIds,
     canSkipSelected,
     canMoveSelected,
     canRescoreSelected,
+    canApplySelected,
     jobActionInFlight,
     toggleSelectJob,
     toggleSelectAll,
     clearSelection,
     runJobAction,
+    runApplySelected,
   };
 }

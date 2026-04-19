@@ -2,6 +2,13 @@ import { toAppError } from "@infra/errors";
 import { fail, ok } from "@infra/http";
 import { isDemoMode } from "@server/config/demo";
 import { DEMO_PROJECT_CATALOG } from "@server/config/demo-defaults";
+import { getSetting } from "@server/repositories/settings";
+import {
+  clearStoredLatexProfileCache,
+  getStoredLatexProfile,
+  saveLatexProfileDocument,
+} from "@server/services/local-profile";
+import { parseLatexProfile } from "@server/services/latex-profile";
 import { clearProfileCache, getProfile } from "@server/services/profile";
 import { extractProjectsFromProfile } from "@server/services/resumeProjects";
 import {
@@ -11,8 +18,18 @@ import {
 } from "@server/services/rxresume";
 import { getConfiguredRxResumeBaseResumeId } from "@server/services/rxresume/baseResumeId";
 import { type Request, type Response, Router } from "express";
+import { z } from "zod";
 
 export const profileRouter = Router();
+
+const latexProfilePreviewSchema = z.object({
+  latex: z.string().trim().min(1).max(500_000),
+});
+
+const latexProfileSaveSchema = z.object({
+  latex: z.string().trim().min(1).max(500_000),
+  profile: z.record(z.string(), z.unknown()),
+});
 
 /**
  * GET /api/profile/projects - Get all projects available in the base resume
@@ -48,6 +65,19 @@ profileRouter.get("/", async (_req: Request, res: Response) => {
  */
 profileRouter.get("/status", async (_req: Request, res: Response) => {
   try {
+    const profileSource = (await getSetting("profileSource")) ?? "rxresume";
+
+    if (profileSource === "latex") {
+      const latexProfile = await getStoredLatexProfile();
+      ok(res, {
+        exists: Boolean(latexProfile?.profile),
+        error: latexProfile?.profile
+          ? null
+          : "No LaTeX profile saved yet. Upload and save a LaTeX resume first.",
+      });
+      return;
+    }
+
     const { resumeId: rxresumeBaseResumeId } =
       await getConfiguredRxResumeBaseResumeId();
 
@@ -92,8 +122,42 @@ profileRouter.post("/refresh", async (_req: Request, res: Response) => {
   try {
     clearProfileCache();
     clearRxResumeResumeCache();
+    clearStoredLatexProfileCache();
     const profile = await getProfile(true);
     ok(res, profile);
+  } catch (error) {
+    fail(res, toAppError(error));
+  }
+});
+
+profileRouter.get("/latex", async (_req: Request, res: Response) => {
+  try {
+    const document = await getStoredLatexProfile();
+    ok(res, document);
+  } catch (error) {
+    fail(res, toAppError(error));
+  }
+});
+
+profileRouter.post("/latex/preview", async (req: Request, res: Response) => {
+  try {
+    const input = latexProfilePreviewSchema.parse(req.body);
+    const profile = parseLatexProfile(input.latex);
+    ok(res, profile);
+  } catch (error) {
+    fail(res, toAppError(error));
+  }
+});
+
+profileRouter.post("/latex", async (req: Request, res: Response) => {
+  try {
+    const input = latexProfileSaveSchema.parse(req.body);
+    const document = await saveLatexProfileDocument({
+      latex: input.latex,
+      profile: input.profile as never,
+    });
+    clearProfileCache();
+    ok(res, document);
   } catch (error) {
     fail(res, toAppError(error));
   }

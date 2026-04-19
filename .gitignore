@@ -15,6 +15,22 @@ data/
 
 # Extractor storage outputs and cached auth
 extractors/ukvisajobs/storage/
+orchestrator/storage/
+
+# Binaries
+*.exe
+
+# Generated PDFs at repo root
+*.pdf
+
+# Local Claude / MCP / Playwright config
+.claude/settings.local.json
+.mcp.json
+.playwright-mcp/
+
+# Python
+**/__pycache__/
+**/.venv/
 
 # OS files
 .DS_Store

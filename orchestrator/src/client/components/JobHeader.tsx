@@ -32,6 +32,30 @@ interface JobHeaderProps {
   onCheckSponsor?: () => Promise<void>;
 }
 
+const ResumeRecommendationPill: React.FC<{
+  name: string | null;
+  score: number | null;
+}> = ({ name, score }) => {
+  if (!name) return null;
+
+  return (
+    <StatusIndicator
+      dotColor="bg-sky-500"
+      label={`Resume: ${name}`}
+      tooltip={
+        <>
+          <p className="text-xs font-medium">{name}</p>
+          {typeof score === "number" && (
+            <p className="mt-1 text-[10px] opacity-80">{`${score}% resume match`}</p>
+          )}
+        </>
+      }
+      tooltipClassName="max-w-xs"
+      className="cursor-help"
+    />
+  );
+};
+
 const ScoreMeter: React.FC<{ score: number | null }> = ({ score }) => {
   if (score == null) {
     return <span className="text-[10px] text-muted-foreground/60">-</span>;
@@ -168,6 +192,9 @@ export const JobHeader: React.FC<JobHeaderProps> = ({
   const { pathname } = useLocation();
   const isJobPage = pathname.startsWith("/job/");
   const deadline = formatDate(job.deadline);
+  const displayedResumeName = job.selectedResumeName ?? job.recommendedResumeName ?? null;
+  const displayedResumeScore =
+    job.selectedResumeScore ?? job.recommendedResumeScore ?? null;
 
   return (
     <div className={cn("space-y-3", className)}>
@@ -255,6 +282,10 @@ export const JobHeader: React.FC<JobHeaderProps> = ({
               onCheck={onCheckSponsor}
             />
           )}
+          <ResumeRecommendationPill
+            name={displayedResumeName}
+            score={displayedResumeScore}
+          />
         </div>
         <ScoreMeter score={job.suitabilityScore} />
       </div>

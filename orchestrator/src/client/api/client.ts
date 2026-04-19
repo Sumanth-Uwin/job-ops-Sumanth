@@ -11,6 +11,7 @@ import type {
   BackupInfo,
   BranchInfo,
   DemoInfoResponse,
+  ExperiencePriority,
   Job,
   JobActionRequest,
   JobActionResponse,
@@ -24,6 +25,11 @@ import type {
   JobsListResponse,
   JobsRevisionResponse,
   JobTracerLinksResponse,
+  LatexResumeFile,
+  LatexResumeMatchScore,
+  LatexResumeRecord,
+  LatexResumeSummary,
+  LatexProfileDocument,
   ManualJobDraft,
   ManualJobFetchResponse,
   ManualJobInferenceResponse,
@@ -831,6 +837,12 @@ export async function generateJobPdf(id: string): Promise<Job> {
   });
 }
 
+export async function generateCoverLetter(id: string): Promise<Job> {
+  return fetchApi<Job>(`/jobs/${id}/generate-cover-letter`, {
+    method: "POST",
+  });
+}
+
 export async function checkSponsor(id: string): Promise<Job> {
   return fetchApi<Job>(`/jobs/${id}/check-sponsor`, {
     method: "POST",
@@ -970,6 +982,7 @@ export async function runPipeline(config?: {
   topN?: number;
   minSuitabilityScore?: number;
   sources?: JobSource[];
+  experiencePriorities?: ExperiencePriority[];
 }): Promise<{ message: string }> {
   return fetchApi<{ message: string }>("/pipeline/run", {
     method: "POST",
@@ -1320,6 +1333,29 @@ export async function refreshProfile(): Promise<ResumeProfile> {
   });
 }
 
+export async function getLatexProfileDocument(): Promise<LatexProfileDocument | null> {
+  return fetchApi<LatexProfileDocument | null>("/profile/latex");
+}
+
+export async function previewLatexProfile(input: {
+  latex: string;
+}): Promise<ResumeProfile> {
+  return fetchApi<ResumeProfile>("/profile/latex/preview", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function saveLatexProfile(input: {
+  latex: string;
+  profile: ResumeProfile;
+}): Promise<LatexProfileDocument> {
+  return fetchApi<LatexProfileDocument>("/profile/latex", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export async function validateLlm(input: {
   provider?: string;
   baseUrl?: string;
@@ -1377,6 +1413,61 @@ export async function getRxResumes(
     `/settings/rx-resumes${query}`,
   );
   return data.resumes;
+}
+
+export async function getLatexResumes(): Promise<LatexResumeSummary[]> {
+  const data = await fetchApi<{ resumes: LatexResumeSummary[] }>(
+    "/settings/latex-resumes",
+  );
+  return data.resumes;
+}
+
+export async function getLatexResume(id: string): Promise<LatexResumeRecord> {
+  return fetchApi<LatexResumeRecord>(
+    `/settings/latex-resumes/${encodeURIComponent(id)}`,
+  );
+}
+
+export async function getJobResumeMatches(
+  id: string,
+  options?: { useAi?: boolean },
+): Promise<LatexResumeMatchScore[]> {
+  const query = options?.useAi ? "?mode=ai" : "";
+  const data = await fetchApi<{
+    matches: LatexResumeMatchScore[];
+  }>(`/jobs/${id}/resume-matches${query}`);
+  return data.matches;
+}
+
+export async function createLatexResume(input: {
+  name: string;
+  entryFile?: string;
+  files: LatexResumeFile[];
+}): Promise<LatexResumeRecord> {
+  return fetchApi<LatexResumeRecord>("/settings/latex-resumes", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function createLatexResumeFromZip(input: {
+  filename: string;
+  name?: string;
+  zipBase64: string;
+}): Promise<LatexResumeRecord> {
+  return fetchApi<LatexResumeRecord>("/settings/latex-resumes/import-zip", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteLatexResumes(ids: string[]): Promise<{
+  deletedIds: string[];
+}> {
+  return fetchApi<{ deletedIds: string[] }>("/settings/latex-resumes", {
+    method: "DELETE",
+    body: JSON.stringify({ ids }),
+  });
 }
 
 export async function getRxResumeProjects(
@@ -1502,5 +1593,16 @@ export async function createManualBackup(): Promise<BackupInfo> {
 export async function deleteBackup(filename: string): Promise<void> {
   await fetchApi<void>(`/backups/${encodeURIComponent(filename)}`, {
     method: "DELETE",
+  });
+}
+
+// Autofill API
+export async function prepareAutofill(jobIds: string[]): Promise<{
+  results: { jobId: string; status: string }[];
+}> {
+  return fetchApi("/autofill/prepare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ jobIds }),
   });
 }

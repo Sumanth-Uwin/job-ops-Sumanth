@@ -1,6 +1,7 @@
 import {
   AppError,
   badRequest,
+  notFound,
   serviceUnavailable,
   statusToCode,
   unauthorized,
@@ -27,12 +28,42 @@ import {
 import { getEffectiveSettings } from "@server/services/settings";
 import { applySettingsUpdates } from "@server/services/settings-update";
 import {
+  deleteStoredLatexResumes,
+  getStoredLatexResume,
+  listStoredLatexResumes,
+  saveLatexResumeFolder,
+  saveLatexResumeZip,
+  summarizeLatexResumeUpload,
+} from "@server/services/latex-resume-library";
+import {
   type UpdateSettingsInput,
   updateSettingsSchema,
 } from "@shared/settings-schema";
 import { type Request, type Response, Router } from "express";
+import { z } from "zod";
 
 export const settingsRouter = Router();
+
+const latexResumeFileSchema = z.object({
+  path: z.string().trim().min(1).max(260),
+  content: z.string().max(200_000),
+});
+
+const latexResumeCreateSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  entryFile: z.string().trim().min(1).max(260).optional(),
+  files: z.array(latexResumeFileSchema).min(1).max(50),
+});
+
+const latexResumeDeleteSchema = z.object({
+  ids: z.array(z.string().trim().min(1)).min(1).max(100),
+});
+
+const latexResumeZipSchema = z.object({
+  filename: z.string().trim().min(1).max(260),
+  name: z.string().trim().min(1).max(120).optional(),
+  zipBase64: z.string().trim().min(1).max(20_000_000),
+});
 
 const RXRESUME_SAVE_VALIDATION_KEYS: Array<keyof UpdateSettingsInput> = [
   "rxresumeMode",
@@ -340,6 +371,73 @@ function failRxResume(res: Response, error: unknown): void {
   logger.error("Reactive Resume route request failed", { message, error });
   fail(res, upstreamError(message));
 }
+
+settingsRouter.get(
+  "/latex-resumes",
+  asyncRoute(async (_req: Request, res: Response) => {
+    const resumes = await listStoredLatexResumes();
+    ok(res, { resumes });
+  }),
+);
+
+settingsRouter.get(
+  "/latex-resumes/:id",
+  asyncRoute(async (req: Request, res: Response) => {
+    const resume = await getStoredLatexResume(req.params.id);
+    if (!resume) {
+      fail(res, notFound("Resume not found."));
+      return;
+    }
+    ok(res, resume);
+  }),
+);
+
+settingsRouter.post(
+  "/latex-resumes",
+  asyncRoute(async (req: Request, res: Response) => {
+    const input = latexResumeCreateSchema.parse(req.body);
+    logger.info("Saving LaTeX resume folder", {
+      requestId: getRequestId() ?? null,
+      route: "POST /api/settings/latex-resumes",
+      upload: summarizeLatexResumeUpload({
+        name: input.name,
+        entryFile: input.entryFile,
+        fileCount: input.files.length,
+      }),
+    });
+
+    const resume = await saveLatexResumeFolder(input);
+    ok(res, resume, 201);
+  }),
+);
+
+settingsRouter.delete(
+  "/latex-resumes",
+  asyncRoute(async (req: Request, res: Response) => {
+    const input = latexResumeDeleteSchema.parse(req.body);
+    const result = await deleteStoredLatexResumes(input.ids);
+    ok(res, result);
+  }),
+);
+
+settingsRouter.post(
+  "/latex-resumes/import-zip",
+  asyncRoute(async (req: Request, res: Response) => {
+    const input = latexResumeZipSchema.parse(req.body);
+    logger.info("Saving zipped LaTeX resume", {
+      requestId: getRequestId() ?? null,
+      route: "POST /api/settings/latex-resumes/import-zip",
+      upload: summarizeLatexResumeUpload({
+        name: input.name ?? input.filename,
+        fileCount: 1,
+      }),
+      filename: input.filename,
+    });
+
+    const resume = await saveLatexResumeZip(input);
+    ok(res, resume, 201);
+  }),
+);
 
 settingsRouter.get(
   "/rx-resumes",

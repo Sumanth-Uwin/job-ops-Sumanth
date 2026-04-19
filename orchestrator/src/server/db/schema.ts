@@ -98,11 +98,27 @@ export const jobs = sqliteTable("jobs", {
   tailoredSkills: text("tailored_skills"),
   selectedProjectIds: text("selected_project_ids"),
   pdfPath: text("pdf_path"),
+  coverLetterPath: text("cover_letter_path"),
   tracerLinksEnabled: integer("tracer_links_enabled", { mode: "boolean" })
     .notNull()
     .default(false),
   sponsorMatchScore: real("sponsor_match_score"),
   sponsorMatchNames: text("sponsor_match_names"),
+  recommendedResumeId: text("recommended_resume_id"),
+  recommendedResumeName: text("recommended_resume_name"),
+  recommendedResumeScore: real("recommended_resume_score"),
+  selectedResumeId: text("selected_resume_id"),
+  selectedResumeName: text("selected_resume_name"),
+  selectedResumeScore: real("selected_resume_score"),
+  resumeMatchesJson: text("resume_matches_json"),
+
+  // Autofill
+  autofillStatus: text("autofill_status", {
+    enum: ["preparing", "ready", "error"],
+  }),
+  autofillPlan: text("autofill_plan"),
+  autofillError: text("autofill_error"),
+  autofillPreparedAt: text("autofill_prepared_at"),
 
   // Timestamps
   discoveredAt: text("discovered_at").notNull().default(sql`(datetime('now'))`),
@@ -255,6 +271,23 @@ export const settings = sqliteTable("settings", {
   createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
   updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
 });
+
+export const latexResumes = sqliteTable(
+  "latex_resumes",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    entryFile: text("entry_file").notNull(),
+    filesJson: text("files_json").notNull(),
+    pdfFilename: text("pdf_filename"),
+    compileError: text("compile_error"),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    createdAtIndex: index("idx_latex_resumes_created_at").on(table.createdAt),
+  }),
+);
 
 export const postApplicationIntegrations = sqliteTable(
   "post_application_integrations",
@@ -456,6 +489,8 @@ export type JobChatRunRow = typeof jobChatRuns.$inferSelect;
 export type NewJobChatRunRow = typeof jobChatRuns.$inferInsert;
 export type SettingsRow = typeof settings.$inferSelect;
 export type NewSettingsRow = typeof settings.$inferInsert;
+export type LatexResumeRow = typeof latexResumes.$inferSelect;
+export type NewLatexResumeRow = typeof latexResumes.$inferInsert;
 export type PostApplicationIntegrationRow =
   typeof postApplicationIntegrations.$inferSelect;
 export type NewPostApplicationIntegrationRow =

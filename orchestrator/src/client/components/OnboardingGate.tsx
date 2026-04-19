@@ -20,10 +20,13 @@ import {
 import { getDefaultModelForProvider } from "@shared/settings-registry";
 import type { UpdateSettingsInput } from "@shared/settings-schema.js";
 import type {
+  ProfileSource,
   PdfRenderer,
+  ResumeProfile,
   RxResumeMode,
   ValidationResult,
 } from "@shared/types.js";
+import { PROFILE_SOURCE_LABELS } from "@shared/types.js";
 import { Check } from "lucide-react";
 import type React from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -53,6 +56,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 type ValidationState = ValidationResult & { checked: boolean };
@@ -62,6 +66,7 @@ type OnboardingFormData = {
   llmProvider: string;
   llmBaseUrl: string;
   llmApiKey: string;
+  profileSource: ProfileSource;
   pdfRenderer: PdfRenderer;
   rxresumeMode: RxResumeMode;
   rxresumeEmail: string;
@@ -69,7 +74,175 @@ type OnboardingFormData = {
   rxresumePassword: string;
   rxresumeApiKey: string;
   rxresumeBaseResumeId: string | null;
+  latexSource: string;
 };
+
+type LatexReviewState = {
+  summary: string;
+  skills: string;
+  experience: string;
+  projects: string;
+  education: string;
+};
+
+const EMPTY_LATEX_REVIEW: LatexReviewState = {
+  summary: "",
+  skills: "",
+  experience: "",
+  projects: "",
+  education: "",
+};
+
+function getEducationItems(profile: ResumeProfile): Array<{
+  institution?: string;
+  area?: string;
+  date?: string;
+  summary?: string;
+}> {
+  const educationSection = profile.sections?.education as
+    | {
+        items?: Array<{
+          institution?: string;
+          area?: string;
+          date?: string;
+          summary?: string;
+        }>;
+      }
+    | undefined;
+
+  return Array.isArray(educationSection?.items) ? educationSection.items : [];
+}
+
+function serializeProfileForLatexReview(profile: ResumeProfile): LatexReviewState {
+  const skills = (profile.sections?.skills?.items ?? [])
+    .map((item) => item.description || item.name)
+    .join("\n");
+  const experience = (profile.sections?.experience?.items ?? [])
+    .map((item) =>
+      [item.company, item.position, item.date, item.summary]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .join("\n\n");
+  const projects = (profile.sections?.projects?.items ?? [])
+    .map((item) =>
+      [item.name, item.description, item.date, item.summary]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .join("\n\n");
+  const education = getEducationItems(profile)
+    .map((item) =>
+      [item.institution, item.area, item.date, item.summary]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .join("\n\n");
+
+  return {
+    summary:
+      profile.basics?.summary ?? profile.sections?.summary?.content ?? "",
+    skills,
+    experience,
+    projects,
+    education,
+  };
+}
+
+function buildLatexReviewProfile(review: LatexReviewState): ResumeProfile {
+  const toBlocks = (value: string) =>
+    value
+      .split(/\n\s*\n/)
+      .map((block) => block.trim())
+      .filter(Boolean);
+
+  return {
+    basics: {
+      summary: review.summary.trim() || undefined,
+    },
+    sections: {
+      ...(review.summary.trim()
+        ? {
+            summary: {
+              id: "summary",
+              visible: true,
+              name: "Summary",
+              content: review.summary.trim(),
+            },
+          }
+        : {}),
+      skills: {
+        id: "skills",
+        visible: Boolean(review.skills.trim()),
+        name: "Skills",
+        items: review.skills
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line, index) => ({
+            id: `skill-${index + 1}`,
+            name: line.split(/[:,-]/)[0]?.trim() || line,
+            description: line,
+            level: 3,
+            keywords: [],
+            visible: true,
+          })),
+      },
+      experience: {
+        id: "experience",
+        visible: Boolean(review.experience.trim()),
+        name: "Experience",
+        items: toBlocks(review.experience).map((block, index) => {
+          const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+          return {
+            id: `experience-${index + 1}`,
+            company: lines[0] ?? "Unknown Company",
+            position: lines[1] ?? "",
+            location: "",
+            date: lines[2] ?? "",
+            summary: lines.slice(3).join("\n") || "",
+            visible: true,
+          };
+        }),
+      },
+      projects: {
+        id: "projects",
+        visible: Boolean(review.projects.trim()),
+        name: "Projects",
+        items: toBlocks(review.projects).map((block, index) => {
+          const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+          return {
+            id: `project-${index + 1}`,
+            name: lines[0] ?? "Untitled Project",
+            description: lines[1] ?? "",
+            date: lines[2] ?? "",
+            summary: lines.slice(3).join("\n") || "",
+            visible: true,
+            keywords: [],
+          };
+        }),
+      },
+      education: {
+        id: "education",
+        visible: Boolean(review.education.trim()),
+        name: "Education",
+        items: toBlocks(review.education).map((block, index) => {
+          const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+          return {
+            id: `education-${index + 1}`,
+            institution: lines[0] ?? "Unknown Institution",
+            area: lines[1] ?? "",
+            studyType: "",
+            score: "",
+            date: lines[2] ?? "",
+            summary: lines.slice(3).join("\n") || "",
+            visible: true,
+          };
+        }),
+      },
+    },
+  };
+}
 
 const EMPTY_VALIDATION_STATE: ValidationState = {
   valid: false,
@@ -87,14 +260,21 @@ function getStepPrimaryLabel(input: {
   llmValidated: boolean;
   rxresumeValidated: boolean;
   baseResumeValidated: boolean;
+  profileSource: ProfileSource;
+  latexPreviewReady?: boolean;
 }): string {
   const toLabel = (isValidated: boolean): string =>
     isValidated ? "Revalidate" : "Validate";
 
   if (input.currentStep === "llm") return toLabel(input.llmValidated);
-  if (input.currentStep === "rxresume") return toLabel(input.rxresumeValidated);
-  if (input.currentStep === "baseresume")
+  if (input.currentStep === "profilesource") return "Continue";
+  if (input.currentStep === "resumesetup") {
+    if (input.profileSource === "latex") {
+      return input.latexPreviewReady ? "Save Profile" : "Preview Parse";
+    }
+    if (!input.rxresumeValidated) return toLabel(input.rxresumeValidated);
     return toLabel(input.baseResumeValidated);
+  }
   return "Validate";
 }
 
@@ -130,6 +310,10 @@ export const OnboardingGate: React.FC = () => {
   });
   const [baseResumeValidation, setBaseResumeValidation] =
     useState<ValidationState>(EMPTY_VALIDATION_STATE);
+  const [latexReview, setLatexReview] =
+    useState<LatexReviewState>(EMPTY_LATEX_REVIEW);
+  const [latexPreviewReady, setLatexPreviewReady] = useState(false);
+  const [isSavingLatexProfile, setIsSavingLatexProfile] = useState(false);
   const [currentStep, setCurrentStep] = useState<string | null>(null);
   const demoInfo = useDemoInfo();
   const demoMode = demoInfo?.demoMode ?? false;
@@ -140,6 +324,7 @@ export const OnboardingGate: React.FC = () => {
         llmProvider: "",
         llmBaseUrl: "",
         llmApiKey: "",
+        profileSource: "rxresume",
         pdfRenderer: "rxresume",
         rxresumeMode: "v5",
         rxresumeEmail: "",
@@ -147,6 +332,7 @@ export const OnboardingGate: React.FC = () => {
         rxresumePassword: "",
         rxresumeApiKey: "",
         rxresumeBaseResumeId: null,
+        latexSource: "",
       },
     });
 
@@ -204,6 +390,7 @@ export const OnboardingGate: React.FC = () => {
   }, []);
 
   const rxresumeModeValue = watch("rxresumeMode");
+  const profileSource = watch("profileSource");
   const selectedProvider = normalizeLlmProvider(
     llmProvider || settings?.llmProvider?.value || "openrouter",
   );
@@ -222,14 +409,18 @@ export const OnboardingGate: React.FC = () => {
     "v5") as RxResumeMode;
   const hasCheckedValidations =
     (requiresLlmKey ? llmValidation.checked : true) &&
-    rxresumeValidation.checked &&
+    (profileSource === "rxresume" ? rxresumeValidation.checked : true) &&
     baseResumeValidation.checked;
   const llmValidated = requiresLlmKey ? llmValidation.valid : true;
   const shouldOpen =
     !demoMode &&
     Boolean(settings && !settingsLoading) &&
     hasCheckedValidations &&
-    !(llmValidated && rxresumeValidation.valid && baseResumeValidation.valid);
+    !(
+      llmValidated &&
+      (profileSource === "rxresume" ? rxresumeValidation.valid : true) &&
+      baseResumeValidation.valid
+    );
 
   const validateRxresumeVersion = useCallback(
     async (
@@ -294,6 +485,7 @@ export const OnboardingGate: React.FC = () => {
         llmProvider: settings.llmProvider?.value || "",
         llmBaseUrl: settings.llmBaseUrl?.value || "",
         llmApiKey: "",
+        profileSource: settings.profileSource?.value ?? "rxresume",
         pdfRenderer: settings.pdfRenderer?.value ?? "rxresume",
         rxresumeMode: initialMode,
         rxresumeEmail: "",
@@ -301,6 +493,7 @@ export const OnboardingGate: React.FC = () => {
         rxresumePassword: "",
         rxresumeApiKey: "",
         rxresumeBaseResumeId: selectedId,
+        latexSource: "",
       });
     }
   }, [
@@ -334,21 +527,25 @@ export const OnboardingGate: React.FC = () => {
         disabled: false,
       },
       {
-        id: "rxresume",
-        label: "Connect Reactive Resume",
-        subtitle: "Version + credentials",
-        complete: rxresumeValidation.valid,
+        id: "profilesource",
+        label: "Choose Resume Source",
+        subtitle: "Reactive Resume or LaTeX",
+        complete: Boolean(profileSource),
         disabled: false,
       },
       {
-        id: "baseresume",
-        label: "Select Template Resume",
-        subtitle: "Template selection",
+        id: "resumesetup",
+        label:
+          profileSource === "latex" ? "Save LaTeX Profile" : "Connect Resume",
+        subtitle:
+          profileSource === "latex"
+            ? "Parse and review extracted sections"
+            : "Credentials + template selection",
         complete: baseResumeValidation.valid,
-        disabled: !rxresumeValidation.valid,
+        disabled: false,
       },
     ],
-    [llmValidated, rxresumeValidation.valid, baseResumeValidation.valid],
+    [llmValidated, profileSource, baseResumeValidation.valid],
   );
 
   const defaultStep = steps.find((step) => !step.complete)?.id ?? steps[0]?.id;
@@ -368,7 +565,12 @@ export const OnboardingGate: React.FC = () => {
     } else {
       setLlmValidation({ valid: true, message: null, checked: true });
     }
-    validations.push(validateRxresume(), validateBaseResume());
+    if (profileSource === "rxresume") {
+      validations.push(validateRxresume());
+    } else {
+      setRxresumeValidation({ valid: true, message: null, checked: true });
+    }
+    validations.push(validateBaseResume());
 
     const results = await Promise.allSettled(validations);
 
@@ -406,6 +608,7 @@ export const OnboardingGate: React.FC = () => {
     baseResumeValidation.checked,
     runAllValidations,
     demoMode,
+    profileSource,
   ]);
 
   const handleSaveLlm = async (): Promise<boolean> => {
@@ -547,6 +750,58 @@ export const OnboardingGate: React.FC = () => {
   const handleSaveBaseResume = async (): Promise<boolean> => {
     const values = getValues();
 
+    if (values.profileSource === "latex") {
+      if (!latexPreviewReady) {
+        if (!values.latexSource.trim()) {
+          toast.info("Paste your LaTeX resume to continue");
+          return false;
+        }
+        try {
+          const preview = await api.previewLatexProfile({
+            latex: values.latexSource,
+          });
+          setLatexReview(serializeProfileForLatexReview(preview));
+          setLatexPreviewReady(true);
+          toast.success("LaTeX parsed. Review the extracted fields and save.");
+          return false;
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : "Failed to parse LaTeX",
+          );
+          return false;
+        }
+      }
+
+      try {
+        setIsSavingLatexProfile(true);
+        await api.updateSettings({
+          profileSource: "latex",
+          pdfRenderer: "latex",
+        });
+        await api.saveLatexProfile({
+          latex: values.latexSource,
+          profile: buildLatexReviewProfile(latexReview),
+        });
+        const validation = await validateBaseResume();
+        if (!validation.valid) {
+          toast.error(validation.message || "LaTeX profile validation failed");
+          return false;
+        }
+        await refreshSettings();
+        toast.success("LaTeX profile saved");
+        return true;
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Failed to save LaTeX profile",
+        );
+        return false;
+      } finally {
+        setIsSavingLatexProfile(false);
+      }
+    }
+
     if (!values.rxresumeBaseResumeId) {
       toast.info("Select a base resume to continue");
       return false;
@@ -599,11 +854,31 @@ export const OnboardingGate: React.FC = () => {
       await handleSaveLlm();
       return;
     }
-    if (currentStep === "rxresume") {
-      await handleSaveRxresume();
+    if (currentStep === "profilesource") {
+      try {
+        const values = getValues();
+        await api.updateSettings({
+          profileSource: values.profileSource,
+          ...(values.profileSource === "latex"
+            ? { pdfRenderer: "latex" }
+            : {}),
+        });
+        await refreshSettings();
+        setCurrentStep("resumesetup");
+      } catch (error) {
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Failed to save profile source",
+        );
+      }
       return;
     }
-    if (currentStep === "baseresume") {
+    if (currentStep === "resumesetup") {
+      if (profileSource === "rxresume") {
+        const rxSaved = await handleSaveRxresume();
+        if (!rxSaved) return;
+      }
       await handleSaveBaseResume();
       return;
     }
@@ -767,78 +1042,230 @@ export const OnboardingGate: React.FC = () => {
               </div>
             </TabsContent>
 
-            <TabsContent value="rxresume" className="space-y-4 pt-6">
-              <ReactiveResumeConfigPanel
-                mode={rxresumeModeCurrent}
-                onModeChange={(mode) => {
-                  setValue("rxresumeMode", mode);
-                  setValue(
-                    "rxresumeBaseResumeId",
-                    getBaseResumeIdForMode(mode),
-                  );
-                  setRxresumeValidation((previous) => ({
-                    ...EMPTY_VALIDATION_STATE,
-                    checked: previous.checked,
-                  }));
-                }}
-                pdfRenderer={watch("pdfRenderer")}
-                onPdfRendererChange={(renderer) =>
-                  setValue("pdfRenderer", renderer)
-                }
-                disabled={isSavingEnv}
-                showValidationStatus
-                validationStatuses={rxresumeVersionValidations}
-                intro={{
-                  title: "Link your RxResume account",
-                  description:
-                    "Used to export tailored PDFs. Choose between Reactive Resume version 4 and 5, and provide the credentials.",
-                }}
-                v5={{
-                  apiKey: watch("rxresumeApiKey"),
-                  onApiKeyChange: (value) => setValue("rxresumeApiKey", value),
-                }}
-                shared={{
-                  baseUrl: watch("rxresumeUrl"),
-                  onBaseUrlChange: (value) => setValue("rxresumeUrl", value),
-                }}
-                v4={{
-                  email: watch("rxresumeEmail"),
-                  onEmailChange: (value) => setValue("rxresumeEmail", value),
-                  password: watch("rxresumePassword"),
-                  onPasswordChange: (value) =>
-                    setValue("rxresumePassword", value),
-                }}
-              />
-            </TabsContent>
-
-            <TabsContent value="baseresume" className="space-y-4 pt-6">
+            <TabsContent value="profilesource" className="space-y-4 pt-6">
               <div>
-                <p className="text-sm font-semibold">
-                  Select your template resume
-                </p>
+                <p className="text-sm font-semibold">Choose your resume source</p>
                 <p className="text-xs text-muted-foreground">
-                  Choose the resume you want to use as a template. The selected
-                  resume will be used as a template for tailoring.
+                  Reactive Resume stays the default. LaTeX lets you paste or upload
+                  `.tex` content and save a local structured profile.
                 </p>
               </div>
               <Controller
-                name="rxresumeBaseResumeId"
+                name="profileSource"
                 control={control}
                 render={({ field }) => (
-                  <BaseResumeSelection
+                  <Select
                     value={field.value}
                     onValueChange={(value) => {
-                      const mode = (getValues("rxresumeMode") ??
-                        "v5") as RxResumeMode;
-                      setBaseResumeIdForMode(mode, value);
                       field.onChange(value);
+                      setLatexPreviewReady(false);
+                      setBaseResumeValidation(EMPTY_VALIDATION_STATE);
                     }}
-                    hasRxResumeAccess={rxresumeValidation.valid}
-                    rxresumeMode={rxresumeModeCurrent}
                     disabled={isSavingEnv}
-                  />
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Choose resume source" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="rxresume">
+                        {PROFILE_SOURCE_LABELS.rxresume}
+                      </SelectItem>
+                      <SelectItem value="latex">
+                        {PROFILE_SOURCE_LABELS.latex}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
                 )}
               />
+            </TabsContent>
+
+            <TabsContent value="resumesetup" className="space-y-4 pt-6">
+              {profileSource === "rxresume" ? (
+                <>
+                  <ReactiveResumeConfigPanel
+                    mode={rxresumeModeCurrent}
+                    onModeChange={(mode) => {
+                      setValue("rxresumeMode", mode);
+                      setValue(
+                        "rxresumeBaseResumeId",
+                        getBaseResumeIdForMode(mode),
+                      );
+                      setRxresumeValidation((previous) => ({
+                        ...EMPTY_VALIDATION_STATE,
+                        checked: previous.checked,
+                      }));
+                    }}
+                    pdfRenderer={watch("pdfRenderer")}
+                    onPdfRendererChange={(renderer) =>
+                      setValue("pdfRenderer", renderer)
+                    }
+                    disabled={isSavingEnv}
+                    showValidationStatus
+                    validationStatuses={rxresumeVersionValidations}
+                    intro={{
+                      title: "Link your RxResume account",
+                      description:
+                        "Used to export tailored PDFs. Choose between Reactive Resume version 4 and 5, and provide the credentials.",
+                    }}
+                    v5={{
+                      apiKey: watch("rxresumeApiKey"),
+                      onApiKeyChange: (value) =>
+                        setValue("rxresumeApiKey", value),
+                    }}
+                    shared={{
+                      baseUrl: watch("rxresumeUrl"),
+                      onBaseUrlChange: (value) => setValue("rxresumeUrl", value),
+                    }}
+                    v4={{
+                      email: watch("rxresumeEmail"),
+                      onEmailChange: (value) => setValue("rxresumeEmail", value),
+                      password: watch("rxresumePassword"),
+                      onPasswordChange: (value) =>
+                        setValue("rxresumePassword", value),
+                    }}
+                  />
+                  <div>
+                    <p className="text-sm font-semibold">
+                      Select your template resume
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Choose the resume used as the base for tailoring.
+                    </p>
+                  </div>
+                  <Controller
+                    name="rxresumeBaseResumeId"
+                    control={control}
+                    render={({ field }) => (
+                      <BaseResumeSelection
+                        value={field.value}
+                        onValueChange={(value) => {
+                          const mode = (getValues("rxresumeMode") ??
+                            "v5") as RxResumeMode;
+                          setBaseResumeIdForMode(mode, value);
+                          field.onChange(value);
+                        }}
+                        hasRxResumeAccess={rxresumeValidation.valid}
+                        rxresumeMode={rxresumeModeCurrent}
+                        disabled={isSavingEnv}
+                      />
+                    )}
+                  />
+                </>
+              ) : (
+                <div className="space-y-4">
+                  <div>
+                    <p className="text-sm font-semibold">Paste LaTeX resume</p>
+                    <p className="text-xs text-muted-foreground">
+                      v1 accepts LaTeX source text, extracts common sections,
+                      and lets you review the parsed summary, skills, experience,
+                      projects, and education before saving.
+                    </p>
+                  </div>
+                  <Controller
+                    name="latexSource"
+                    control={control}
+                    render={({ field }) => (
+                      <Textarea
+                        value={field.value}
+                        onChange={field.onChange}
+                        rows={12}
+                        placeholder={"Paste your .tex content here"}
+                      />
+                    )}
+                  />
+                  {latexPreviewReady ? (
+                    <div className="space-y-4">
+                      <div>
+                        <p className="text-sm font-semibold">Review extracted profile</p>
+                        <p className="text-xs text-muted-foreground">
+                          Summary is optional. Edit any extracted section before
+                          saving the local profile.
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium" htmlFor="latex-summary">
+                          Summary (optional)
+                        </label>
+                        <Textarea
+                          id="latex-summary"
+                          value={latexReview.summary}
+                          onChange={(event) =>
+                            setLatexReview((current) => ({
+                              ...current,
+                              summary: event.target.value,
+                            }))
+                          }
+                          rows={4}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium" htmlFor="latex-skills">
+                          Skills
+                        </label>
+                        <Textarea
+                          id="latex-skills"
+                          value={latexReview.skills}
+                          onChange={(event) =>
+                            setLatexReview((current) => ({
+                              ...current,
+                              skills: event.target.value,
+                            }))
+                          }
+                          rows={6}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium" htmlFor="latex-experience">
+                          Experience
+                        </label>
+                        <Textarea
+                          id="latex-experience"
+                          value={latexReview.experience}
+                          onChange={(event) =>
+                            setLatexReview((current) => ({
+                              ...current,
+                              experience: event.target.value,
+                            }))
+                          }
+                          rows={8}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium" htmlFor="latex-projects">
+                          Projects
+                        </label>
+                        <Textarea
+                          id="latex-projects"
+                          value={latexReview.projects}
+                          onChange={(event) =>
+                            setLatexReview((current) => ({
+                              ...current,
+                              projects: event.target.value,
+                            }))
+                          }
+                          rows={8}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-sm font-medium" htmlFor="latex-education">
+                          Education
+                        </label>
+                        <Textarea
+                          id="latex-education"
+                          value={latexReview.education}
+                          onChange={(event) =>
+                            setLatexReview((current) => ({
+                              ...current,
+                              education: event.target.value,
+                            }))
+                          }
+                          rows={6}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              )}
             </TabsContent>
           </Tabs>
 
@@ -859,6 +1286,8 @@ export const OnboardingGate: React.FC = () => {
                       llmValidated,
                       rxresumeValidated: rxresumeValidation.valid,
                       baseResumeValidated: baseResumeValidation.valid,
+                      profileSource,
+                      latexPreviewReady,
                     })}
               </Button>
             </div>

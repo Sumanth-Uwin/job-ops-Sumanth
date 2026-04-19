@@ -22,6 +22,7 @@ const allowedSalaryModes: SalaryFilterMode[] = [
   "between",
 ];
 const allowedSortKeys: JobSort["key"][] = [
+  "datePosted",
   "discoveredAt",
   "score",
   "salary",

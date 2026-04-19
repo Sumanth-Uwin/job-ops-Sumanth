@@ -19,6 +19,12 @@ export const PDF_RENDERER_LABELS: Record<PdfRenderer, string> = {
   rxresume: "RxResume export",
   latex: "Local LaTeX (Jake template)",
 };
+export const PROFILE_SOURCE_VALUES = ["rxresume", "latex"] as const;
+export type ProfileSource = (typeof PROFILE_SOURCE_VALUES)[number];
+export const PROFILE_SOURCE_LABELS: Record<ProfileSource, string> = {
+  rxresume: "Reactive Resume",
+  latex: "LaTeX Upload",
+};
 
 export const CHAT_STYLE_LANGUAGE_MODE_VALUES = [
   "manual",
@@ -130,6 +136,43 @@ export interface ProfileStatusResponse {
   error: string | null;
 }
 
+export interface LatexProfileDocument {
+  latex: string;
+  profile: ResumeProfile;
+  updatedAt: string;
+}
+
+export interface LatexResumeFile {
+  path: string;
+  content: string;
+}
+
+export interface LatexResumeSummary {
+  id: string;
+  name: string;
+  entryFile: string;
+  fileCount: number;
+  pdfUrl: string | null;
+  compileError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LatexResumeRecord extends LatexResumeSummary {
+  files: LatexResumeFile[];
+}
+
+export interface LatexResumeMatchScore {
+  resumeId: string;
+  resumeName: string;
+  score: number;
+  entryFile: string;
+  fileCount: number;
+  pdfUrl: string | null;
+  compileError: string | null;
+  reason?: string;
+}
+
 export interface ValidationResult {
   valid: boolean;
   message: string | null;
@@ -188,6 +231,7 @@ export interface AppSettings {
   missingSalaryPenalty: Resolved<number>;
   autoSkipScoreThreshold: Resolved<number | null>;
   rxresumeMode: Resolved<RxResumeMode>;
+  profileSource: Resolved<ProfileSource>;
 
   // Model variants (no own default, fallback to model.value):
   modelScorer: ModelResolved;

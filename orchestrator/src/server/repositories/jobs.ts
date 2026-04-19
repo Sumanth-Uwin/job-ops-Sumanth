@@ -60,6 +60,12 @@ export async function getJobListItems(
     closedAt: jobs.closedAt,
     suitabilityScore: jobs.suitabilityScore,
     sponsorMatchScore: jobs.sponsorMatchScore,
+    recommendedResumeId: jobs.recommendedResumeId,
+    recommendedResumeName: jobs.recommendedResumeName,
+    recommendedResumeScore: jobs.recommendedResumeScore,
+    selectedResumeId: jobs.selectedResumeId,
+    selectedResumeName: jobs.selectedResumeName,
+    selectedResumeScore: jobs.selectedResumeScore,
     jobType: jobs.jobType,
     jobFunction: jobs.jobFunction,
     salaryMinAmount: jobs.salaryMinAmount,
@@ -320,11 +326,18 @@ export async function updateJob(
   input: UpdateJobInput,
 ): Promise<Job | null> {
   const now = new Date().toISOString();
+  const {
+    resumeMatches,
+    ...rest
+  } = input;
 
   await db
     .update(jobs)
     .set({
-      ...input,
+      ...rest,
+      ...(resumeMatches !== undefined
+        ? { resumeMatchesJson: JSON.stringify(resumeMatches) }
+        : {}),
       updatedAt: now,
       ...(input.status === "processing" ? { processedAt: now } : {}),
       ...(input.status === "applied" && !input.appliedAt
@@ -456,9 +469,25 @@ function mapRowToJob(row: typeof jobs.$inferSelect): Job {
     tailoredSkills: row.tailoredSkills ?? null,
     selectedProjectIds: row.selectedProjectIds ?? null,
     pdfPath: row.pdfPath,
+    coverLetterPath: row.coverLetterPath ?? null,
     tracerLinksEnabled: row.tracerLinksEnabled ?? false,
     sponsorMatchScore: row.sponsorMatchScore ?? null,
     sponsorMatchNames: row.sponsorMatchNames ?? null,
+    recommendedResumeId: row.recommendedResumeId ?? null,
+    recommendedResumeName: row.recommendedResumeName ?? null,
+    recommendedResumeScore: row.recommendedResumeScore ?? null,
+    selectedResumeId: row.selectedResumeId ?? null,
+    selectedResumeName: row.selectedResumeName ?? null,
+    selectedResumeScore: row.selectedResumeScore ?? null,
+    resumeMatches: row.resumeMatchesJson
+      ? (() => {
+          try {
+            return JSON.parse(row.resumeMatchesJson) as Job["resumeMatches"];
+          } catch {
+            return null;
+          }
+        })()
+      : null,
     jobType: row.jobType ?? null,
     salarySource: row.salarySource ?? null,
     salaryInterval: row.salaryInterval ?? null,
@@ -483,6 +512,10 @@ function mapRowToJob(row: typeof jobs.$inferSelect): Job {
     companyReviewsCount: row.companyReviewsCount ?? null,
     vacancyCount: row.vacancyCount ?? null,
     workFromHomeType: row.workFromHomeType ?? null,
+    autofillStatus: row.autofillStatus ?? null,
+    autofillPlan: row.autofillPlan ?? null,
+    autofillError: row.autofillError ?? null,
+    autofillPreparedAt: row.autofillPreparedAt ?? null,
     discoveredAt: row.discoveredAt,
     processedAt: row.processedAt,
     appliedAt: row.appliedAt,
