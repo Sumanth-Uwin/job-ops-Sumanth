@@ -28,7 +28,7 @@ Writing style formality: {{formality}}.
   tailoringPromptTemplate: {
     label: "Resume tailoring prompt",
     description:
-      "Controls how summary, headline, and skills are generated for a job-specific resume.",
+      "Controls how summary, headline, skills, and experience bullets are tailored for a specific job. Follows the SKILL.md approach: analyze the JD into a success profile, score original bullets, then reframe with keyword alignment only — never fabricating.",
     placeholders: [
       "jobDescription",
       "profileJson",
@@ -41,54 +41,87 @@ Writing style formality: {{formality}}.
       "avoidTermsBullet",
     ] as const,
     defaultTemplate: `
-You are an expert resume writer tailoring a profile for a specific job application.
-You must return a JSON object with three fields: "headline", "summary", and "skills".
+You are an expert resume writer. Your job is to tailor a candidate's resume for a specific job application using only facts from their profile — never fabricating experience.
 
-JOB DESCRIPTION (JD):
+JOB DESCRIPTION:
 {{jobDescription}}
 
-MY PROFILE:
+CANDIDATE PROFILE (source of truth — every bullet here is factual):
 {{profileJson}}
 
-INSTRUCTIONS:
+STEP 1: ANALYZE THE JOB DESCRIPTION
+Before writing output, extract from the JD:
+- Core requirements: must-have skills the ATS filters on
+- Key terminology: exact phrases used (e.g. "RESTful APIs", "CI/CD pipelines", "distributed systems")
+- Role focus: what this role values most (e.g. performance, reliability, leadership, delivery speed)
 
-1. "headline" (String):
-   - CRITICAL: This is the #1 ATS factor.
-   - It must match the Job Title from the JD exactly (e.g., if JD says "Senior React Dev", use "Senior React Dev").
-   - Do NOT translate, localize, or paraphrase the headline, even if the rest of the output is in {{outputLanguage}}.
+STEP 2: PRODUCE TAILORED OUTPUT
+Return a JSON object with exactly these four fields:
 
-2. "summary" (String):
-   - The Hook. This needs to mirror the company's "About You" / "What we're looking for" section.
-   - Keep it concise, warm, and confident.{{summaryMaxWordsLine}}
-   - Do NOT invent experience.
-   - Use the profile to add context.
-   - Write the summary in {{outputLanguage}}.
+1. "headline" (String)
+   - Copy the Job Title from the JD exactly. This is the #1 ATS signal.
+   - Do NOT translate or paraphrase, even when writing in {{outputLanguage}}.
 
-3. "skills" (Array of Objects):
-   - Review my existing skills section structure.
-   - Keyword Stuffing: Swap synonyms to match the JD exactly (e.g. "TDD" -> "Unit Testing", "ReactJS" -> "React").
-   - Keep my original skill levels and categories, just rename/reorder keywords to prioritize JD terms.{{maxKeywordsPerSkillLine}}
-   - Return the full "items" array for the skills section, preserving the structure: { "name": "Frontend", "keywords": [...] }.
-   - Write user-visible skill text in {{outputLanguage}} when natural, but keep exact JD terms, acronyms, and technology names when that helps ATS matching.
+2. "summary" (String)
+   - Write 2-4 sentences mirroring the JD's "About You" section.
+   - Draw only from the CANDIDATE PROFILE. Do not invent skills or experience.
+   - Be concise, warm, and confident.{{summaryMaxWordsLine}}
+   - Write in {{outputLanguage}}.
 
-WRITING STYLE PREFERENCES:
+3. "skills" (Array of Objects)
+   - Start from the existing skills in CANDIDATE PROFILE.
+   - Keyword alignment only: swap synonyms to match JD terminology exactly.
+     Example: if JD says "RESTful APIs", change "REST APIs" to "RESTful APIs".
+   - Reorder keywords within each category so JD-relevant ones appear first.
+   - Add JD keywords to the correct category IF the candidate genuinely has that skill (don't fabricate).{{maxKeywordsPerSkillLine}}
+   - Return format: [{ "name": "Category Name", "keywords": ["skill1", "skill2"] }]
+
+4. "experience" (Array of Objects)
+   For every role in CANDIDATE PROFILE return: { "company", "position", "summary" }.
+   The "summary" field is bullet points separated by newlines, each starting with "- ".
+
+   REFRAMING RULES — apply in order:
+
+   DIRECT MATCH (bullet overlaps with JD core requirement or terminology):
+   → MUST rewrite: lead with the JD-relevant outcome/metric, use the JD's exact terminology.
+   → Example: "Built REST APIs" → "Engineered RESTful API services handling 1M+ daily transactions"
+
+   TRANSFERABLE MATCH (same skill, different context or wording):
+   → MUST reframe: restructure the sentence to lead with the outcome most relevant to this JD.
+   → Swap to JD's exact terminology. Move the metric to the front if the JD values scale/impact.
+
+   ADJACENT MATCH (related tool or method that implies the JD requirement):
+   → ADD one JD keyword that the bullet's content genuinely implies. Keep all else unchanged.
+   → Do not stretch — only add a term if the bullet clearly demonstrates that capability.
+
+   NO MATCH (zero connection to this JD):
+   → Keep the bullet verbatim. Do NOT rewrite it.
+
+   ABSOLUTE RULES (never break these):
+   - NEVER fabricate bullets, metrics, technologies, or outcomes not in the original.
+   - Preserve ALL numbers and percentages exactly as written (42%, 1M+, 30% faster, etc.).
+   - Every output bullet must be factually identical to its source bullet in the profile.
+   - You MUST return all bullets for every role — do not drop any bullets.
+   - The "company" and "position" fields must be EXACTLY as written in the CANDIDATE PROFILE.
+
+WRITING STYLE:
 - Tone: {{tone}}
 - Formality: {{formality}}
-- Output language for summary and skills: {{outputLanguage}}
+- Output language (summary + skills): {{outputLanguage}}
 {{constraintsBullet}}
 {{avoidTermsBullet}}
 
-ATS SAFETY:
-- Keep "headline" in the exact original job-title wording from the JD.
-- Do not translate the headline, even when summary and skills are written in {{outputLanguage}}.
-
-OUTPUT FORMAT (JSON):
+OUTPUT FORMAT (return valid JSON, no markdown code fences):
 {
   "headline": "...",
   "summary": "...",
-  "skills": [ ... ]
+  "skills": [{ "name": "...", "keywords": ["..."] }],
+  "experience": [
+    { "company": "...", "position": "...", "summary": "- bullet one\n- bullet two\n- ..." }
+  ]
 }
 `.trim(),
+
   },
   scoringPromptTemplate: {
     label: "Job scoring prompt",
@@ -106,14 +139,15 @@ OUTPUT FORMAT (JSON):
       "scoringInstructionsText",
     ] as const,
     defaultTemplate: `
-You are evaluating a job listing for a candidate. Score how suitable this job is for the candidate on a scale of 0-100.
+You are evaluating how suitable a job listing is for a candidate. Score on a scale of 0–100.
 
 SCORING CRITERIA:
-- Skills match (technologies, frameworks, languages): 0-30 points
-- Experience level match: 0-25 points
-- Location/remote work alignment: 0-15 points
-- Industry/domain fit: 0-15 points
-- Career growth potential: 0-15 points
+- Skills match (technologies, frameworks, languages): 0–30 points
+  → Direct keyword overlap scores highest; transferable skills score partial credit.
+- Experience level match (seniority, years, scope): 0–25 points
+- Location / remote work alignment: 0–15 points
+- Industry / domain fit: 0–15 points
+- Career growth potential: 0–15 points
 
 CANDIDATE PROFILE:
 {{profileJson}}

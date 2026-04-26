@@ -25,6 +25,7 @@ interface TailoringSectionsProps {
   headline: string;
   jobDescription: string;
   skillsDraft: EditableSkillGroup[];
+  experienceDraft: any[];
   selectedIds: Set<string>;
   tracerLinksEnabled: boolean;
   tracerEnableBlocked: boolean;
@@ -56,6 +57,7 @@ interface TailoringSectionsProps {
     value: string,
   ) => void;
   onRemoveSkillGroup: (id: string) => void;
+  onUpdateExperience: (index: number, summaryText: string) => void;
   onToggleProject: (id: string) => void;
   onTracerLinksEnabledChange: (value: boolean) => void;
 }
@@ -73,6 +75,7 @@ export const TailoringSections: React.FC<TailoringSectionsProps> = ({
   headline,
   jobDescription,
   skillsDraft,
+  experienceDraft,
   selectedIds,
   tracerLinksEnabled,
   tracerEnableBlocked,
@@ -100,6 +103,7 @@ export const TailoringSections: React.FC<TailoringSectionsProps> = ({
   onAddSkillGroup,
   onUpdateSkillGroup,
   onRemoveSkillGroup,
+  onUpdateExperience,
   onToggleProject,
   onTracerLinksEnabledChange,
 }) => {
@@ -390,6 +394,49 @@ export const TailoringSections: React.FC<TailoringSectionsProps> = ({
             )}
           </AccordionContent>
         </AccordionItem>
+
+        {experienceDraft.length > 0 && (
+          <AccordionItem value="experience" className={sectionClass}>
+            <AccordionTrigger className={triggerClass}>
+              Tailored Experience
+            </AccordionTrigger>
+            <AccordionContent className="px-3 pb-3 pt-1">
+              <Accordion type="single" collapsible className="space-y-2">
+                {experienceDraft.map((item, index) => (
+                  <AccordionItem
+                    key={index}
+                    value={`exp-${index}`}
+                    className="rounded-lg border border-border/60 bg-background/40 px-0"
+                  >
+                    <AccordionTrigger className="px-3 py-2 text-[11px] font-medium hover:no-underline">
+                      {item.company} - {item.position}
+                    </AccordionTrigger>
+                    <AccordionContent className="px-3 pb-3 pt-1">
+                      <div className="space-y-2">
+                        <label
+                          htmlFor={`tailor-experience-${index}`}
+                          className="sr-only"
+                        >
+                          Experience Summary
+                        </label>
+                        <textarea
+                          id={`tailor-experience-${index}`}
+                          className={`${inputClass} min-h-[120px]`}
+                          value={item.summary || ""}
+                          onChange={(event) =>
+                            onUpdateExperience(index, event.target.value)
+                          }
+                          placeholder="Tailored experience bullets..."
+                          disabled={disableInputs}
+                        />
+                      </div>
+                    </AccordionContent>
+                  </AccordionItem>
+                ))}
+              </Accordion>
+            </AccordionContent>
+          </AccordionItem>
+        )}
 
         {!isCatalogLoading && catalog.length > 0 && (
           <AccordionItem value="projects" className={sectionClass}>

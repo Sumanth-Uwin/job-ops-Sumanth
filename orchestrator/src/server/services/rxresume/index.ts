@@ -462,14 +462,23 @@ export async function validateResumeSchema(
   | { ok: true; mode: RxResumeResolvedMode; data: Record<string, unknown> }
   | { ok: false; mode: RxResumeResolvedMode; message: string }
 > {
-  const mode = await resolveRxResumeMode(options);
-  const result = safeParseResumeDataForMode(mode, resumeData);
+  const primaryMode = await resolveRxResumeMode(options);
+  let result = safeParseResumeDataForMode(primaryMode, resumeData);
+  let matchedMode = primaryMode;
+
   if (!result.success) {
-    return {
-      ok: false,
-      mode,
-      message: getResumeSchemaValidationMessage(result.error),
-    };
+    const fallbackMode = primaryMode === "v5" ? "v4" : "v5";
+    const fallbackResult = safeParseResumeDataForMode(fallbackMode, resumeData);
+    if (fallbackResult.success) {
+      result = fallbackResult;
+      matchedMode = fallbackMode;
+    } else {
+      return {
+        ok: false,
+        mode: primaryMode,
+        message: getResumeSchemaValidationMessage(result.error),
+      };
+    }
   }
 
   if (
@@ -479,7 +488,7 @@ export async function validateResumeSchema(
   ) {
     return {
       ok: false,
-      mode,
+      mode: matchedMode,
       message:
         "Resume schema validation failed: root payload must be an object.",
     };
@@ -487,7 +496,7 @@ export async function validateResumeSchema(
 
   return {
     ok: true,
-    mode,
+    mode: matchedMode,
     data: result.data as Record<string, unknown>,
   };
 }

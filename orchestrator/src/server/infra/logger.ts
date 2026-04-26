@@ -1,3 +1,5 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { getRequestContext } from "./request-context";
 import { sanitizeError, sanitizeUnknown } from "./sanitize";
 
@@ -19,6 +21,29 @@ function resolveMinLevel(): LogLevel {
 }
 
 const minLevel = resolveMinLevel();
+
+// File transport — writes to logs/server.log relative to process cwd
+const LOG_FILE_ENABLED = process.env.LOG_FILE !== "false";
+let logFilePath: string | null = null;
+
+if (LOG_FILE_ENABLED) {
+  try {
+    const logsDir = join(process.cwd(), "logs");
+    mkdirSync(logsDir, { recursive: true });
+    logFilePath = join(logsDir, "server.log");
+  } catch {
+    // Non-fatal — just disable file logging if directory creation fails
+  }
+}
+
+function writeToFile(line: string): void {
+  if (!logFilePath) return;
+  try {
+    appendFileSync(logFilePath, line + "\n", "utf8");
+  } catch {
+    // Non-fatal
+  }
+}
 
 export class Logger {
   constructor(private readonly context: Record<string, unknown> = {}) {}
@@ -61,6 +86,8 @@ export class Logger {
     }
 
     const line = JSON.stringify(payload);
+
+    // Console output (existing behavior)
     if (level === "error") {
       console.error(line);
     } else if (level === "warn") {
@@ -68,6 +95,9 @@ export class Logger {
     } else {
       console.log(line);
     }
+
+    // File output
+    writeToFile(line);
   }
 }
 

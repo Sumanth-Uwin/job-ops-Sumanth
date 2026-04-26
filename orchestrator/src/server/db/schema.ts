@@ -96,6 +96,7 @@ export const jobs = sqliteTable("jobs", {
   tailoredSummary: text("tailored_summary"),
   tailoredHeadline: text("tailored_headline"),
   tailoredSkills: text("tailored_skills"),
+  tailoredExperience: text("tailored_experience"),
   selectedProjectIds: text("selected_project_ids"),
   pdfPath: text("pdf_path"),
   coverLetterPath: text("cover_letter_path"),

@@ -67,11 +67,11 @@ describe("generateTailoring", () => {
 
     await generateTailoring("Build APIs", profile);
 
-    expect(callJsonMock).toHaveBeenCalledTimes(1);
+    expect(callJsonMock).toHaveBeenCalledTimes(2);
 
-    const request = callJsonMock.mock.calls[0]?.[0];
+    const request = callJsonMock.mock.calls.at(-1)?.[0];
     expect(request?.messages?.[0]?.content).toContain(
-      "WRITING STYLE PREFERENCES:",
+      "WRITING STYLE:",
     );
     expect(request?.messages?.[0]?.content).toContain("Tone: friendly");
     expect(request?.messages?.[0]?.content).toContain("Formality: low");
@@ -82,13 +82,13 @@ describe("generateTailoring", () => {
       "Avoid these words or phrases: synergy",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Output language for summary and skills: German",
+      "Output language (summary + skills): German",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Do NOT translate, localize, or paraphrase the headline, even if the rest of the output is in German.",
+      "Do NOT translate or paraphrase, even when writing in German.",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      'Keep "headline" in the exact original job-title wording from the JD.',
+      "Copy the Job Title from the JD exactly",
     );
   });
 
@@ -119,7 +119,7 @@ describe("generateTailoring", () => {
       "Always respond in French",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Output language for summary and skills: German",
+      "Output language (summary + skills): German",
     );
   });
 

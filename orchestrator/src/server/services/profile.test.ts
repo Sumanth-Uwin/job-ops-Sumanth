@@ -61,7 +61,7 @@ describe("getProfile", () => {
     await getProfile();
 
     // The helper reads mode + legacy/per-mode resume-id settings each call.
-    expect(getSetting).toHaveBeenCalledTimes(8);
+    expect(getSetting).toHaveBeenCalledTimes(10);
     // But getResume should only be called once due to caching
     expect(getResume).toHaveBeenCalledTimes(1);
   });

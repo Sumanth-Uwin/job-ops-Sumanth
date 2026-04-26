@@ -34,6 +34,7 @@ export const createJob = (overrides: Partial<Job> = {}): Job => ({
   tailoredSummary: null,
   tailoredHeadline: null,
   tailoredSkills: null,
+  tailoredExperience: null,
   selectedProjectIds: null,
   pdfPath: null,
   coverLetterPath: null,

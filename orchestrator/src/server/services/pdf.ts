@@ -19,6 +19,11 @@ import type {
 } from "./resume-renderer/types";
 import { getProfile } from "./profile";
 import { renderResumePdf } from "./resume-renderer";
+import { compileLatexProjectToPdf } from "./resume-renderer/latex";
+import { getJobById } from "@server/repositories/jobs";
+import { getLatexResumeRecord } from "@server/repositories/latex-resumes";
+import { listResumeMatchesForJob } from "./resume-recommendation";
+import { injectAllTailoredContent } from "./latex-parser";
 import {
   deleteResume as deleteRxResume,
   exportResumePdf as exportRxResumePdf,
@@ -40,6 +45,7 @@ export interface TailoredPdfContent {
   summary?: string | null;
   headline?: string | null;
   skills?: Array<{ name: string; keywords: string[] }> | null;
+  experience?: Array<{ company: string; position: string; summary: string }> | null;
 }
 
 export interface GeneratePdfOptions {
@@ -263,6 +269,23 @@ function buildLatexDocument(args: {
 }): LatexResumeDocument {
   const { profile, tailoredContent, selectedProjectIds } = args;
 
+  // Clone profile to override experience safely
+  const tempProfile = JSON.parse(JSON.stringify(profile)) as ResumeProfile;
+  if (tailoredContent.experience && tailoredContent.experience.length > 0) {
+    const items = tempProfile.sections?.experience?.items;
+    if (items) {
+      for (const item of items) {
+        if (!item.company || !item.position) continue;
+        const match = tailoredContent.experience.find(
+          (te) => te.company.trim() === item.company.trim() && te.position.trim() === item.position.trim()
+        );
+        if (match) {
+          item.summary = match.summary;
+        }
+      }
+    }
+  }
+
   return {
     name:
       normalizeText(profile.basics?.name) ??
@@ -277,7 +300,7 @@ function buildLatexDocument(args: {
       normalizeText(tailoredContent.summary) ??
       normalizeText(profile.sections?.summary?.content) ??
       normalizeText(profile.basics?.summary),
-    experience: mapExperienceEntries(profile),
+    experience: mapExperienceEntries(tempProfile),
     education: mapEducationEntries(profile),
     projects: mapProjectEntries(profile, selectedProjectIds),
     skillGroups: parseSkillGroups(tailoredContent.skills, profile),
@@ -366,24 +389,46 @@ export async function generatePdf(
     const outputPath = join(OUTPUT_DIR, `resume_${jobId}.pdf`);
 
     if (renderer === "latex" && profileSource === "latex") {
-      const profile = await getProfile();
-      const document = buildLatexDocument({
-        profile,
-        tailoredContent,
-        selectedProjectIds,
+      const job = await getJobById(jobId);
+      if (!job) throw new Error("Job not found for PDF generation");
+
+      const matches = await listResumeMatchesForJob(job);
+      const bestMatch = matches[0];
+      if (!bestMatch) {
+        throw new Error("No LaTeX resumes uploaded. Upload a resume first.");
+      }
+
+      const record = await getLatexResumeRecord(bestMatch.resumeId);
+      if (!record) throw new Error("Failed to load best matching LaTeX resume");
+
+      let files = record.files;
+      files = injectAllTailoredContent(files, {
+        headline: tailoredContent.headline,
+        skills: tailoredContent.skills,
+        experience: tailoredContent.experience,
       });
 
-      await renderLatexPdf({
-        document,
+      // Verify injection worked — sample first bullet from injected work_experience.tex
+      const injectedExpFile = files.find((f) => f.path.includes("work_experience.tex"));
+      const firstItemMatch = injectedExpFile?.content?.match(/\\item\s+(.{0,100})/);
+      logger.info("LaTeX inject complete — first bullet in work_experience.tex after inject", {
+        jobId,
+        firstInjectedBullet: firstItemMatch?.[1]?.trim() ?? "(no \\item found)",
+      });
+
+      await compileLatexProjectToPdf({
+        files,
+        entryFile: record.entryFile,
         outputPath,
         jobId,
       });
 
-      logger.info("PDF generated successfully", {
+      logger.info("PDF generated successfully using custom LaTeX template", {
         jobId,
         outputPath,
         renderer,
         profileSource,
+        resumeName: record.name,
       });
       return { success: true, pdfPath: outputPath };
     }

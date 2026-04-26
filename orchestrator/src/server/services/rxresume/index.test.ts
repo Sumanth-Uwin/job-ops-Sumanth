@@ -613,7 +613,7 @@ describe("rxresume adapter", () => {
           items: [],
         },
         skills: { name: "Skills", columns: 1, visible: true, id: "skills", items: [] },
-        custom: { name: "Custom", columns: 1, visible: true, id: "custom", items: [] },
+        custom: {},
       },
       metadata: {
         layout: [[["profiles", "summary"]]],
