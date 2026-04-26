@@ -35,11 +35,11 @@ vi.mock("../../services/prompt-templates", () => ({
     )
   ),
   renderPromptTemplate: vi.fn((template: string, tokens: Record<string, any>) => {
-    let result = template;
-    Object.entries(tokens).forEach(([key, value]) => {
-      result = result.replace(new RegExp(`{{${key}}}`, "g"), String(value || ""));
+    return template.replace(/\{\{\s*([a-zA-Z0-9]+)\s*\}\}/g, (match, token) => {
+      if (!Object.hasOwn(tokens, token)) return match;
+      const value = tokens[token];
+      return value === null || value === undefined ? "" : String(value);
     });
-    return result;
   }),
 }));
 
