@@ -12,7 +12,7 @@ import {
   discoverExperiences,
   tailorResume,
 } from "../../services/tailoring";
-import { badRequest } from "@infra/errors";
+import { badRequest, toAppError } from "@infra/errors";
 import { ok, fail } from "@infra/http";
 import { logger } from "@infra/logger";
 import type { ResumeProfile } from "@shared/types";
@@ -50,10 +50,7 @@ tailoringRouter.post("/analyze-job", async (req: Request, res: Response) => {
     return ok(res, result);
   } catch (error) {
     logger.error("Error in analyze-job endpoint", { error });
-    return fail(
-      res,
-      badRequest("Internal server error while analyzing job description"),
-    );
+    return fail(res, toAppError(error));
   }
 });
 
@@ -105,12 +102,7 @@ tailoringRouter.post(
       return ok(res, result);
     } catch (error) {
       logger.error("Error in discover-experiences endpoint", { error });
-      return fail(
-        res,
-        badRequest(
-          "Internal server error while discovering experiences",
-        ),
-      );
+      return fail(res, toAppError(error));
     }
   },
 );
@@ -164,9 +156,6 @@ tailoringRouter.post("/tailor-resume", async (req: Request, res: Response) => {
     return ok(res, result);
   } catch (error) {
     logger.error("Error in tailor-resume endpoint", { error });
-    return fail(
-      res,
-      badRequest("Internal server error while tailoring resume"),
-    );
+    return fail(res, toAppError(error));
   }
 });
