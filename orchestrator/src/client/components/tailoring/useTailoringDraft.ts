@@ -32,6 +32,13 @@ const parseIncomingDraft = (incomingJob: Job) => {
   const skillsJson = serializeTailoredSkills(
     fromEditableSkillGroups(skillsDraft),
   );
+  let experienceDraft: any[] = [];
+  try {
+    experienceDraft = JSON.parse(incomingJob.tailoredExperience || "[]");
+  } catch (e) {
+    experienceDraft = [];
+  }
+  const experienceJson = JSON.stringify(experienceDraft);
   const tracerLinksEnabled = Boolean(incomingJob.tracerLinksEnabled);
 
   return {
@@ -41,6 +48,8 @@ const parseIncomingDraft = (incomingJob: Job) => {
     selectedIds,
     skillsDraft,
     skillsJson,
+    experienceDraft,
+    experienceJson,
     tracerLinksEnabled,
   };
 };
@@ -68,6 +77,14 @@ export function useTailoringDraft({
     toEditableSkillGroups(parseTailoredSkills(job.tailoredSkills)),
   );
   const [openSkillGroupId, setOpenSkillGroupId] = useState<string>("");
+  const [experienceDraft, setExperienceDraft] = useState<any[]>(() => {
+    try {
+      return JSON.parse(job.tailoredExperience || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const experienceJson = useMemo(() => JSON.stringify(experienceDraft), [experienceDraft]);
   const [tracerLinksEnabled, setTracerLinksEnabled] = useState(
     Boolean(job.tracerLinksEnabled),
   );
@@ -85,6 +102,7 @@ export function useTailoringDraft({
   const [savedSkillsJson, setSavedSkillsJson] = useState(() =>
     serializeTailoredSkills(parseTailoredSkills(job.tailoredSkills)),
   );
+  const [savedExperienceJson, setSavedExperienceJson] = useState(job.tailoredExperience || "[]");
   const [savedTracerLinksEnabled, setSavedTracerLinksEnabled] = useState(
     Boolean(job.tracerLinksEnabled),
   );
@@ -107,6 +125,7 @@ export function useTailoringDraft({
     if (headline !== savedHeadline) return true;
     if (jobDescription !== savedDescription) return true;
     if (skillsJson !== savedSkillsJson) return true;
+    if (experienceJson !== savedExperienceJson) return true;
     if (tracerLinksEnabled !== savedTracerLinksEnabled) return true;
     return hasSelectionDiff(selectedIds, savedSelectedIds);
   }, [
@@ -118,6 +137,8 @@ export function useTailoringDraft({
     savedDescription,
     skillsJson,
     savedSkillsJson,
+    experienceJson,
+    savedExperienceJson,
     tracerLinksEnabled,
     savedTracerLinksEnabled,
     selectedIds,
@@ -131,11 +152,13 @@ export function useTailoringDraft({
     setJobDescription(next.description);
     setSelectedIds(next.selectedIds);
     setSkillsDraft(next.skillsDraft);
+    setExperienceDraft(next.experienceDraft);
     setSavedSummary(next.summary);
     setSavedHeadline(next.headline);
     setSavedDescription(next.description);
     setSavedSelectedIds(next.selectedIds);
     setSavedSkillsJson(next.skillsJson);
+    setSavedExperienceJson(next.experienceJson);
     setTracerLinksEnabled(next.tracerLinksEnabled);
     setSavedTracerLinksEnabled(next.tracerLinksEnabled);
   }, []);
@@ -212,6 +235,16 @@ export function useTailoringDraft({
     setSkillsDraft((prev) => prev.filter((group) => group.id !== id));
   }, []);
 
+  const handleUpdateExperience = useCallback((index: number, summaryText: string) => {
+    setExperienceDraft((prev) => {
+      const next = [...prev];
+      if (next[index]) {
+        next[index] = { ...next[index], summary: summaryText };
+      }
+      return next;
+    });
+  }, []);
+
   return {
     catalog,
     isCatalogLoading,
@@ -228,6 +261,8 @@ export function useTailoringDraft({
     openSkillGroupId,
     setOpenSkillGroupId,
     skillsJson,
+    experienceDraft,
+    experienceJson,
     tracerLinksEnabled,
     setTracerLinksEnabled,
     isDirty,
@@ -236,5 +271,6 @@ export function useTailoringDraft({
     handleAddSkillGroup,
     handleUpdateSkillGroup,
     handleRemoveSkillGroup,
+    handleUpdateExperience,
   };
 }

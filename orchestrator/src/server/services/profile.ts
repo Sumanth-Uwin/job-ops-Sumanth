@@ -4,6 +4,10 @@ import { getSetting } from "@server/repositories/settings";
 import { getStoredLatexProfile } from "./local-profile";
 import { getResume, RxResumeAuthConfigError } from "./rxresume";
 import { getConfiguredRxResumeBaseResumeId } from "./rxresume/baseResumeId";
+import { getJobById } from "@server/repositories/jobs";
+import { getLatexResumeRecord, listLatexResumeRecords } from "@server/repositories/latex-resumes";
+import { listResumeMatchesForJob } from "./resume-recommendation";
+import { parseLatexToProfile } from "./latex-parser";
 
 let cachedProfile: ResumeProfile | null = null;
 let cachedResumeId: string | null = null;
@@ -17,10 +21,33 @@ let cachedResumeId: string | null = null;
  * @param forceRefresh Force reload from API.
  * @throws Error if rxresumeBaseResumeId is not configured or API call fails.
  */
-export async function getProfile(forceRefresh = false): Promise<ResumeProfile> {
+export async function getProfile(forceRefresh = false, jobId?: string): Promise<ResumeProfile> {
   const profileSource = (await getSetting("profileSource")) ?? "rxresume";
 
   if (profileSource === "latex") {
+    let bestRecord = null;
+    
+    if (jobId) {
+      const job = await getJobById(jobId);
+      if (job) {
+        const matches = await listResumeMatchesForJob(job);
+        if (matches.length > 0) {
+          bestRecord = await getLatexResumeRecord(matches[0].resumeId);
+        }
+      }
+    }
+    
+    if (!bestRecord) {
+      const allRecords = await listLatexResumeRecords();
+      if (allRecords.length > 0) {
+        bestRecord = await getLatexResumeRecord(allRecords[0].id);
+      }
+    }
+
+    if (bestRecord) {
+      return parseLatexToProfile(bestRecord.files);
+    }
+
     const storedLatexProfile = await getStoredLatexProfile();
     if (!storedLatexProfile?.profile) {
       throw new Error(

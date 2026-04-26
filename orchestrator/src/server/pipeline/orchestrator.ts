@@ -274,12 +274,13 @@ export async function summarizeJob(
       const job = await jobsRepo.getJobById(jobId);
       if (!job) return { success: false, error: "Job not found" };
 
-      const profile = await getProfile();
+      const profile = await getProfile(false, jobId);
 
       // 1. Generate Summary & Tailoring
       let tailoredSummary = job.tailoredSummary;
       let tailoredHeadline = job.tailoredHeadline;
       let tailoredSkills = job.tailoredSkills;
+      let tailoredExperience: string | null | undefined = (job as any).tailoredExperience;
 
       if (!tailoredSummary || !tailoredHeadline || options?.force) {
         jobLogger.info("Generating tailoring content");
@@ -291,6 +292,9 @@ export async function summarizeJob(
           tailoredSummary = tailoringResult.data.summary;
           tailoredHeadline = tailoringResult.data.headline;
           tailoredSkills = JSON.stringify(tailoringResult.data.skills);
+          if (tailoringResult.data.experience) {
+            tailoredExperience = JSON.stringify(tailoringResult.data.experience);
+          }
         } else if (options?.force || !tailoredSummary || !tailoredHeadline) {
           return {
             success: false,
@@ -338,6 +342,7 @@ export async function summarizeJob(
         tailoredSummary: tailoredSummary ?? undefined,
         tailoredHeadline: tailoredHeadline ?? undefined,
         tailoredSkills: tailoredSkills ?? undefined,
+        tailoredExperience: tailoredExperience ?? undefined,
         selectedProjectIds: selectedProjectIds ?? undefined,
       });
 

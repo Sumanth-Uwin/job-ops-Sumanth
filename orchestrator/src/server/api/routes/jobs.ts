@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   AppError,
   type AppErrorCode,
@@ -36,7 +37,7 @@ import {
 } from "@server/services/demo-simulator";
 import { getProfile } from "@server/services/profile";
 import { generateCoverLetterTectonic } from "@server/services/cover-letter-tectonic";
-import { generateHtmlResumePdf } from "@server/services/pdf-html";
+import { generatePdf } from "@server/services/pdf";
 import { resolveJobScoringEnhancements } from "@server/services/job-scoring";
 import { listResumeMatchesForJob } from "@server/services/resume-recommendation";
 import { scoreJobSuitability } from "@server/services/scorer";
@@ -896,20 +897,70 @@ jobsRouter.post("/:id/process", async (req: Request, res: Response) => {
 });
 
 jobsRouter.post("/:id/generate-pdf", async (req: Request, res: Response) => {
+  const requestId = req.headers["x-request-id"] as string | undefined ?? randomUUID();
+  res.setHeader("x-request-id", requestId);
+
   const job = await jobsRepo.getJobById(req.params.id);
   if (!job) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found" });
 
+  const jobLogger = logger.child({ jobId: job.id, requestId, route: "generate-pdf" });
+
   try {
-    const result = await generateHtmlResumePdf(job);
+    // Always re-tailor before PDF generation to ensure the latest prompt and
+    // fresh Claude output is used — never rely on potentially stale DB data.
+    jobLogger.info("Running tailoring before PDF generation", {
+      hadExistingSummary: !!job.tailoredSummary,
+      hadExistingExperience: !!job.tailoredExperience,
+    });
+
+    const tailorResult = await summarizeJob(job.id, { force: true });
+
+    if (!tailorResult.success) {
+      jobLogger.warn("Tailoring before PDF failed", { error: tailorResult.error });
+      return fail(res, {
+        name: "AppError",
+        status: 500,
+        code: "INTERNAL_ERROR" as const,
+        message: `Tailoring failed before PDF generation: ${tailorResult.error ?? "unknown error"}`,
+      });
+    }
+
+    jobLogger.info("Tailoring completed — fetching fresh job data for PDF");
+
+    // Re-fetch job to get freshly saved tailored content
+    const freshJob = await jobsRepo.getJobById(job.id);
+    if (!freshJob) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found after tailoring" });
+
+    const tailoredContent = {
+      summary: freshJob.tailoredSummary,
+      headline: freshJob.tailoredHeadline,
+      skills: freshJob.tailoredSkills ? JSON.parse(freshJob.tailoredSkills) : undefined,
+      experience: freshJob.tailoredExperience ? JSON.parse(freshJob.tailoredExperience) : undefined,
+    };
+
+    jobLogger.info("Generating PDF", {
+      hasSummary: !!tailoredContent.summary,
+      hasHeadline: !!tailoredContent.headline,
+      hasSkills: Array.isArray(tailoredContent.skills),
+      hasExperience: Array.isArray(tailoredContent.experience),
+      experienceRolesCount: Array.isArray(tailoredContent.experience) ? tailoredContent.experience.length : 0,
+      firstBulletSample: Array.isArray(tailoredContent.experience)
+        ? tailoredContent.experience[0]?.summary?.split("\n")?.[0]?.slice(0, 80)
+        : "(none)",
+    });
+
+    const result = await generatePdf(freshJob.id, tailoredContent, freshJob.jobDescription || "", undefined, freshJob.selectedProjectIds, { tracerLinksEnabled: freshJob.tracerLinksEnabled ?? false });
     if (!result.success) return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message: result.error ?? "PDF generation failed" });
-    const updatedJob = await jobsRepo.updateJob(job.id, { pdfPath: result.pdfPath ?? undefined });
+    const updatedJob = await jobsRepo.updateJob(freshJob.id, { pdfPath: result.pdfPath ?? undefined });
     return ok(res, updatedJob);
   } catch (err) {
     const message = err instanceof Error ? err.message : "PDF generation failed";
-    logger.error("generate-pdf failed", { jobId: job.id, error: message });
+    jobLogger.error("generate-pdf failed", { error: message });
     return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message });
   }
 });
+
+
 
 jobsRouter.post("/:id/skip", async (req: Request, res: Response) => {
   const result = await executeJobActionForJob("skip", req.params.id);

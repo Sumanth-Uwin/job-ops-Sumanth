@@ -25,7 +25,7 @@ function resolveTemplatePath(): string {
   }
 
   const cwd = process.cwd();
-  if (cwd.endsWith("/orchestrator")) {
+  if (basename(cwd) === "orchestrator") {
     return join(
       cwd,
       "src/server/services/resume-renderer/templates/jake-resume.tex",

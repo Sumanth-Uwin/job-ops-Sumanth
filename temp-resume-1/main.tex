@@ -1,0 +1,24 @@
+\documentclass[a4paper,10pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{enumitem}
+\usepackage[left=1.5cm,right=1.5cm,top=1.3cm,bottom=1cm]{geometry}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{fontawesome}
+
+% Formatting section titles
+\titleformat{\section}{
+  \normalfont\large\bfseries}{\thesection}{1em}{}[\titlerule]
+\titleformat{\subsection}{
+  \normalfont\bfseries}{\thesubsection}{1em}{}
+
+\begin{document}
+
+\pagestyle{empty} % no page numbers
+\input{header.tex}
+\input{skills.tex}
+\input{work_experience.tex}
+\input{projects.tex}
+\input{education.tex}
+\input{certificates.tex}
+\end{document}

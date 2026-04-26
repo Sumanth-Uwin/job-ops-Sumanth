@@ -14,10 +14,17 @@ export type TailoredSkillsInput =
   | null
   | undefined;
 
+export type TailoredExperienceInput =
+  | Array<{ company: string; position: string; summary: string }>
+  | string
+  | null
+  | undefined;
+
 export type TailorChunkInput = {
   headline?: string | null;
   summary?: string | null;
   skills?: TailoredSkillsInput;
+  experience?: TailoredExperienceInput;
 };
 
 export type ResumeProjectSelectionItem = ResumeProjectCatalogItem & {
@@ -379,6 +386,59 @@ export function extractProjectsFromResume(
   return { catalog, selectionItems };
 }
 
+function parseTailoredExperience(
+  experience: TailoredExperienceInput,
+): Array<RecordLike> | null {
+  if (!experience) return null;
+  const parsed = Array.isArray(experience)
+    ? experience
+    : typeof experience === "string"
+      ? (JSON.parse(experience) as unknown)
+      : null;
+  if (!Array.isArray(parsed)) return null;
+  return parsed.filter(
+    (item) => item && typeof item === "object",
+  ) as RecordLike[];
+}
+
+export function applyTailoredExperience(
+  mode: RxResumeMode,
+  resumeData: RecordLike,
+  tailoredExperience?: TailoredExperienceInput,
+): void {
+  const parsed = parseTailoredExperience(tailoredExperience);
+  if (!parsed || parsed.length === 0) return;
+
+  const sections = asRecord(resumeData.sections);
+  const experienceSection = asRecord(sections?.experience);
+  const items = asArray(experienceSection?.items);
+  if (!experienceSection || !items) return;
+
+  experienceSection.items = items.map((raw) => {
+    const item = asRecord(raw);
+    if (!item) return raw;
+    
+    // Find matching tailored experience by company and position
+    const company = typeof item.company === "string" ? item.company : "";
+    const position = typeof item.position === "string" ? item.position : "";
+    
+    const match = parsed.find(
+      (te) => 
+        typeof te.company === "string" && te.company.trim() === company.trim() &&
+        typeof te.position === "string" && te.position.trim() === position.trim()
+    );
+
+    if (match && typeof match.summary === "string") {
+      return {
+        ...item,
+        summary: match.summary,
+      };
+    }
+    
+    return item;
+  });
+}
+
 export function applyProjectVisibility(args: {
   mode: RxResumeMode;
   resumeData: RecordLike;
@@ -434,5 +494,10 @@ export function applyTailoredChunks(args: {
     args.mode,
     args.resumeData,
     args.tailoredContent.headline,
+  );
+  applyTailoredExperience(
+    args.mode,
+    args.resumeData,
+    args.tailoredContent.experience,
   );
 }
