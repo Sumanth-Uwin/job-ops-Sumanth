@@ -44,7 +44,7 @@ export const manifest: ExtractorManifest = {
             termsProcessed: Math.max(event.termIndex - 1, 0),
             termsTotal: event.termTotal,
             currentUrl: event.searchTerm,
-            detail: `JobSpy: term ${event.termIndex}/${event.termTotal} (${event.searchTerm})`,
+            detail: `${context.selectedSources.join("/")}: term ${event.termIndex}/${event.termTotal} (${event.searchTerm})`,
           });
           return;
         }
@@ -54,7 +54,7 @@ export const manifest: ExtractorManifest = {
           termsProcessed: event.termIndex,
           termsTotal: event.termTotal,
           currentUrl: event.searchTerm,
-          detail: `JobSpy: completed ${event.termIndex}/${event.termTotal} (${event.searchTerm}) with ${event.jobsFoundTerm} jobs`,
+          detail: `${context.selectedSources.join("/")}: completed ${event.termIndex}/${event.termTotal} (${event.searchTerm}) with ${event.jobsFoundTerm} jobs`,
         });
       },
     });

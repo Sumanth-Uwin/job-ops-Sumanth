@@ -259,7 +259,7 @@ export async function discoverJobsStep(args: {
     if (!manifest) continue;
 
     sourceTasks.push({
-      source: manifest.id,
+      source: grouped.sources.join(", "),
       termsTotal: grouped.termsTotal,
       detail:
         grouped.sources.length > 1
@@ -283,7 +283,7 @@ export async function discoverJobsStep(args: {
           shouldCancel: args.shouldCancel,
           onProgress: (event) => {
             progressHelpers.crawlingUpdate({
-              source: manifest.id,
+              source: grouped.sources.join(", "),
               termsProcessed: event.termsProcessed,
               termsTotal: event.termsTotal,
               listPagesProcessed: event.listPagesProcessed,
