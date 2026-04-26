@@ -5,6 +5,16 @@ import { resolveLlmModel } from "../modelSelection";
 import type { SuccessProfile, Gap, AnalyzeJobResponse } from "./types";
 
 /**
+ * Requirement match types
+ */
+const REQUIREMENT_MATCH_TYPES = {
+  DIRECT: "direct",
+  TRANSFERABLE: "transferable",
+  ADJACENT: "adjacent",
+  HARD_GAP: "hard_gap",
+} as const;
+
+/**
  * JSON schema for JD analysis (Phase 1)
  */
 const SUCCESS_PROFILE_SCHEMA: JsonSchemaDefinition = {
@@ -21,7 +31,12 @@ const SUCCESS_PROFILE_SCHEMA: JsonSchemaDefinition = {
             requirement: { type: "string" },
             match: {
               type: "string",
-              enum: ["direct", "transferable", "adjacent", "hard_gap"],
+              enum: [
+                REQUIREMENT_MATCH_TYPES.DIRECT,
+                REQUIREMENT_MATCH_TYPES.TRANSFERABLE,
+                REQUIREMENT_MATCH_TYPES.ADJACENT,
+                REQUIREMENT_MATCH_TYPES.HARD_GAP,
+              ],
               description:
                 "direct=candidate has it, transferable=same capability different context, adjacent=related, hard_gap=core domain missing",
             },
@@ -79,10 +94,10 @@ export async function analyzeJobDescription(
     jobDescription,
     "",
     "For each MANDATORY requirement in the JD, classify how well a typical candidate's background would match:",
-    "- direct: candidate has done this exact thing",
-    "- transferable: same capability in a different context",
-    "- adjacent: related but not the same",
-    "- hard_gap: core domain expertise required but candidate likely doesn't have",
+    `- ${REQUIREMENT_MATCH_TYPES.DIRECT}: candidate has done this exact thing`,
+    `- ${REQUIREMENT_MATCH_TYPES.TRANSFERABLE}: same capability in a different context`,
+    `- ${REQUIREMENT_MATCH_TYPES.ADJACENT}: related but not the same`,
+    `- ${REQUIREMENT_MATCH_TYPES.HARD_GAP}: core domain expertise required but candidate likely doesn't have`,
     "",
     "Set overallFitVerdict to 'not_viable' if more than half the mandatory requirements are hard_gaps.",
   ].join("\n");
@@ -102,15 +117,10 @@ export async function analyzeJobDescription(
 
   // Extract gaps (hard_gaps + important requirements)
   const gaps: Gap[] = (successProfile.coreRequirements || [])
-    .filter((req) => req.match === "hard_gap" || req.match === "adjacent")
+    .filter((req) => req.match === REQUIREMENT_MATCH_TYPES.HARD_GAP || req.match === REQUIREMENT_MATCH_TYPES.ADJACENT)
     .map((req) => ({
       gap: req.requirement,
-      severity:
-        req.match === "hard_gap"
-          ? "critical"
-          : req.match === "adjacent"
-            ? "important"
-            : "nice_to_have",
+      severity: req.match === REQUIREMENT_MATCH_TYPES.HARD_GAP ? "critical" : "important",
     }));
 
   logger.info("Job analysis succeeded", {
