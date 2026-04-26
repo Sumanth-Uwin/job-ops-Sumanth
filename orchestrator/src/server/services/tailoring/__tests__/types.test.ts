@@ -5,6 +5,7 @@ import type {
   TailoredData,
   MatchingAnalysis,
   CoreRequirement,
+  DiscoveredExperience,
   AnalyzeJobResponse,
   DiscoverExperiencesResponse,
   TailorResumeResponse,
@@ -46,5 +47,15 @@ describe("Types", () => {
     };
     expect(analysis.overallCoverage).toBe(82);
     expect(analysis.matchBreakdown.direct).toBe(45);
+  });
+
+  it("should have DiscoveredExperience with gaps array", () => {
+    const exp: DiscoveredExperience = {
+      description: "Python automation experience",
+      bullet: "- Built Python automation framework",
+      addressesGaps: ["Python scripting", "automation"],
+    };
+    expect(exp.addressesGaps).toHaveLength(2);
+    expect(exp.bullet).toBeTruthy();
   });
 });

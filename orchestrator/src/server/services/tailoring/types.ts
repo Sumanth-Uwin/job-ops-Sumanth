@@ -71,33 +71,51 @@ export interface TailoredData {
 /**
  * Endpoint 1 response: Analyze Job
  */
-export interface AnalyzeJobResponse {
-  success: boolean;
-  data?: {
-    successProfile: SuccessProfile;
-    gaps: Gap[];
-    viability?: "viable" | "not_viable";
-  };
-  error?: string;
-}
+export type AnalyzeJobResponse =
+  | {
+      success: true;
+      data: {
+        successProfile: SuccessProfile;
+        gaps: Gap[];
+        viability?: "viable" | "not_viable";
+      };
+      error?: never;
+    }
+  | {
+      success: false;
+      error: string;
+      data?: never;
+    };
 
 /**
  * Endpoint 2 response: Discover Experiences
  */
-export interface DiscoverExperiencesResponse {
-  success: boolean;
-  data?: {
-    newExperiences: DiscoveredExperience[];
-    enrichedProfile: any; // ResumeProfile with new experiences integrated
-  };
-  error?: string;
-}
+export type DiscoverExperiencesResponse =
+  | {
+      success: true;
+      data: {
+        newExperiences: DiscoveredExperience[];
+        enrichedProfile: any; // TODO: import and use ResumeProfile type
+      };
+      error?: never;
+    }
+  | {
+      success: false;
+      error: string;
+      data?: never;
+    };
 
 /**
  * Endpoint 3 response: Tailor Resume
  */
-export interface TailorResumeResponse {
-  success: boolean;
-  data?: TailoredData & { matchingAnalysis: MatchingAnalysis };
-  error?: string;
-}
+export type TailorResumeResponse =
+  | {
+      success: true;
+      data: TailoredData & { matchingAnalysis: MatchingAnalysis };
+      error?: never;
+    }
+  | {
+      success: false;
+      error: string;
+      data?: never;
+    };
