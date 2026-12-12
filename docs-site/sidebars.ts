@@ -32,7 +32,7 @@ const sidebars: SidebarsConfig = {
         "features/multi-select-and-bulk-actions",
         "features/orchestrator",
         "features/settings",
-        "features/reactive-resume",
+        "features/resumes-and-pdfs",
         "features/in-progress-board",
         "features/ghostwriter",
         "features/post-application-tracking",
@@ -45,14 +45,12 @@ const sidebars: SidebarsConfig = {
       label: "Extractors",
       items: [
         "extractors/overview",
-        "extractors/gradcracker",
         "extractors/jobspy",
         "extractors/adzuna",
         "extractors/hiring-cafe",
         "extractors/startup-jobs",
         "extractors/working-nomads",
         "extractors/manual",
-        "extractors/ukvisajobs",
       ],
     },
     {

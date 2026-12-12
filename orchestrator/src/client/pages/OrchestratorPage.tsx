@@ -12,6 +12,7 @@ import { useDemoInfo } from "../hooks/useDemoInfo";
 import { type FilterTab, tabs } from "./orchestrator/constants";
 import { FloatingJobActionsBar } from "./orchestrator/FloatingJobActionsBar";
 import { JobCommandBar } from "./orchestrator/JobCommandBar";
+import { searchJobsForCommandBar } from "./orchestrator/JobCommandBar.utils";
 import { JobDetailPanel } from "./orchestrator/JobDetailPanel";
 import { JobListPanel } from "./orchestrator/JobListPanel";
 import { OrchestratorFilters } from "./orchestrator/OrchestratorFilters";
@@ -39,6 +40,7 @@ import {
   getEnabledSources,
   getSourcesWithJobs,
   getTabCountsFromStatusCounts,
+  salaryFilterToFeedBounds,
 } from "./orchestrator/utils";
 
 export const OrchestratorPage: React.FC = () => {
@@ -144,6 +146,7 @@ export const OrchestratorPage: React.FC = () => {
     sort.direction,
     searchQuery,
     sourceFilter,
+    sponsorFilter,
     locationFilter,
     remoteTypeFilter,
     datePostedFilter,
@@ -160,8 +163,8 @@ export const OrchestratorPage: React.FC = () => {
     setFeedPage(1);
   }
 
-  // Tab statuses, the open-only rule and sort go to the server so paging is
-  // per tab; client-side filtering in useFilteredJobs only refines a page.
+  // Tab statuses, the open-only rule, sort and every filter go to the server
+  // so paging and counts are correct; useFilteredJobs only re-sorts a page.
   const feedFilters = useMemo<FeedFilterParams>(
     () => ({
       statuses: TAB_FEED_STATUSES[activeTab],
@@ -170,13 +173,13 @@ export const OrchestratorPage: React.FC = () => {
       sortDirection: sort.direction,
       search: searchQuery || undefined,
       sources: sourceFilter !== "all" ? [sourceFilter] : undefined,
+      sponsor: sponsorFilter !== "all" ? sponsorFilter : undefined,
       location: locationFilter || undefined,
       remoteType: remoteTypeFilter !== "all" ? remoteTypeFilter : undefined,
       datePosted: datePostedFilter !== "all" ? datePostedFilter : undefined,
       savedSearchId:
         savedSearchFilter !== "all" ? savedSearchFilter : undefined,
-      salaryMin: salaryFilter.min ?? undefined,
-      salaryMax: salaryFilter.max ?? undefined,
+      ...salaryFilterToFeedBounds(salaryFilter),
       experiencePriorities: experienceKey
         ? parseExperienceParam(experienceKey)
         : undefined,
@@ -189,6 +192,7 @@ export const OrchestratorPage: React.FC = () => {
     [
       searchQuery,
       sourceFilter,
+      sponsorFilter,
       locationFilter,
       remoteTypeFilter,
       datePostedFilter,
@@ -251,14 +255,7 @@ export const OrchestratorPage: React.FC = () => {
     navigateWithContext,
   });
 
-  const activeJobs = useFilteredJobs(
-    jobs,
-    activeTab,
-    sourceFilter,
-    sponsorFilter,
-    salaryFilter,
-    sort,
-  );
+  const activeJobs = useFilteredJobs(jobs, activeTab, sourceFilter, sort);
   const setActiveTab = useCallback(
     (newTab: FilterTab) => {
       // Keep selected job if it belongs to the target tab, otherwise clear it.
@@ -489,6 +486,7 @@ export const OrchestratorPage: React.FC = () => {
           <JobCommandBar
             jobs={jobs}
             onSelectJob={handleCommandSelectJob}
+            searchJobs={searchJobsForCommandBar}
             open={isCommandBarOpen}
             onOpenChange={setIsCommandBarOpen}
             enabled={!isAnyModalOpenExcludingCommandBar}

@@ -4,6 +4,7 @@ import {
   getEnabledSources,
   getJobCounts,
   getTabCountsFromStatusCounts,
+  salaryFilterToFeedBounds,
 } from "./utils";
 
 describe("orchestrator utils", () => {
@@ -59,5 +60,25 @@ describe("getTabCountsFromStatusCounts", () => {
         expired: 0,
       }),
     ).toEqual({ ready: 7, discovered: 80, applied: 3, all: 93 });
+  });
+});
+
+describe("salaryFilterToFeedBounds", () => {
+  it("sends only the bound the mode uses", () => {
+    expect(
+      salaryFilterToFeedBounds({ mode: "at_least", min: 60000, max: 90000 }),
+    ).toEqual({ salaryMin: 60000 });
+    expect(
+      salaryFilterToFeedBounds({ mode: "at_most", min: 60000, max: 90000 }),
+    ).toEqual({ salaryMax: 90000 });
+    expect(
+      salaryFilterToFeedBounds({ mode: "between", min: 60000, max: 90000 }),
+    ).toEqual({ salaryMin: 60000, salaryMax: 90000 });
+  });
+
+  it("treats empty or non-positive values as no bound", () => {
+    expect(
+      salaryFilterToFeedBounds({ mode: "between", min: null, max: 0 }),
+    ).toEqual({ salaryMin: undefined, salaryMax: undefined });
   });
 });

@@ -1,3 +1,4 @@
+import * as api from "@client/api";
 import type { JobListItem, JobStatus } from "@shared/types.js";
 import type { FilterTab } from "./constants";
 
@@ -216,4 +217,41 @@ export const orderCommandGroups = (
       commandGroupMeta.findIndex((group) => group.id === b.id)
     );
   });
+};
+
+/** Max rows fetched per command bar server search. */
+export const COMMAND_BAR_SEARCH_LIMIT = 30;
+/** Shortest query that triggers a server search (without a status lock). */
+export const COMMAND_BAR_MIN_QUERY_LENGTH = 2;
+export const COMMAND_BAR_SEARCH_DEBOUNCE_MS = 200;
+
+export interface CommandBarSearchParams {
+  /** Trimmed query; empty with a lock means "latest jobs in that status". */
+  query: string;
+  lock: StatusLock | null;
+}
+
+export type CommandBarSearchFn = (
+  params: CommandBarSearchParams,
+) => Promise<JobListItem[]>;
+
+/**
+ * Searches every job (all statuses, open or closed) on the server by title,
+ * employer or location, newest first. A status lock narrows the search to
+ * that status.
+ */
+export const searchJobsForCommandBar: CommandBarSearchFn = async ({
+  query,
+  lock,
+}) => {
+  const response = await api.getJobs({
+    view: "list",
+    quickSearch: query || undefined,
+    statuses: lock ? [lock] : undefined,
+    page: 1,
+    pageSize: COMMAND_BAR_SEARCH_LIMIT,
+    sort: "discoveredAt",
+    sortDirection: "desc",
+  });
+  return response.jobs as JobListItem[];
 };

@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ATS_TYPES, type AtsType } from "@shared/types";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const SEED_TARGETS_PATH = join(
@@ -20,7 +21,7 @@ export interface SeedTarget {
 }
 
 export interface WatchlistSeedRow {
-  atsType: string;
+  atsType: AtsType;
   companyName: string;
   careerUrl: string;
 }
@@ -93,6 +94,15 @@ export function isIcimsBoardUrl(url: string): boolean {
   }
 }
 
+// The seed file can name a platform the watchlist does not know (for example
+// one scripts/detect-ats.ts found but JobOps has no extractor for). Those rows
+// are stored as "unknown" so they never reach the database with an invalid type.
+export function toAtsType(platform: string): AtsType {
+  return (ATS_TYPES as readonly string[]).includes(platform)
+    ? (platform as AtsType)
+    : "unknown";
+}
+
 // Board platforms are stored with their board address, so the extractor can
 // find the token. Other platforms keep their careers page.
 export function seedToWatchlistRow(
@@ -105,7 +115,7 @@ export function seedToWatchlistRow(
   const careerUrl = boardUrl ?? target.careersUrl;
   if (!careerUrl) return null;
   return {
-    atsType: target.platform,
+    atsType: toAtsType(target.platform),
     companyName: target.company,
     careerUrl,
   };

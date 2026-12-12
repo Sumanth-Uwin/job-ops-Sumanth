@@ -118,12 +118,19 @@ export const defaultSortDirection: Record<JobSort["key"], SortDirection> = {
   employer: "asc",
 };
 
+/**
+ * Feed tabs. `statuses` is the single source of truth for which statuses a
+ * tab shows: it is sent to the server as the feed's status filter and used to
+ * decide whether a selected job belongs to the tab. An empty list means every
+ * status. Processing jobs show on Ready as well as Discovered so a job being
+ * tailored stays visible where it will land.
+ */
 export const tabs: Array<{
   id: FilterTab;
   label: string;
   statuses: JobStatus[];
 }> = [
-  { id: "ready", label: "Ready", statuses: ["ready"] },
+  { id: "ready", label: "Ready", statuses: ["ready", "processing"] },
   {
     id: "discovered",
     label: "Discovered",

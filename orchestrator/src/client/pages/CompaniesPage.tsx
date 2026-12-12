@@ -1,4 +1,9 @@
-import { ATS_TYPES, type AtsType, type WatchlistEntry } from "@shared/types";
+import {
+  ATS_TYPES,
+  type AtsType,
+  isWatchlistScraperAtsType,
+  type WatchlistEntry,
+} from "@shared/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type React from "react";
 import { useMemo, useState } from "react";
@@ -49,13 +54,11 @@ const PLATFORM_LABELS: Record<AtsType, string> = {
   ashby: "Ashby",
   phenom: "Phenom",
   successfactors: "SAP SuccessFactors",
+  avature: "Avature",
+  talentbrew: "TalentBrew",
   custom: "Custom careers page",
   unknown: "Unknown",
 };
-
-// Workday and iCIMS can also be scraped from the Settings page. The others are
-// read when the pipeline runs.
-const DIRECT_SCRAPE: AtsType[] = ["workday", "icims"];
 
 export const CompaniesPage: React.FC = () => {
   const queryClient = useQueryClient();
@@ -280,7 +283,7 @@ export const CompaniesPage: React.FC = () => {
                   <TableCell>
                     <div className="flex flex-col gap-1">
                       <span>{PLATFORM_LABELS[entry.atsType]}</span>
-                      {DIRECT_SCRAPE.includes(entry.atsType) ? null : (
+                      {isWatchlistScraperAtsType(entry.atsType) ? null : (
                         <span className="text-xs text-muted-foreground">
                           Read by pipeline
                         </span>

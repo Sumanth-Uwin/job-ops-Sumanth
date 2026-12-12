@@ -14,8 +14,15 @@ docs-site/build/
 data/
 
 # Extractor storage outputs and cached auth
-extractors/ukvisajobs/storage/
+extractors/*/storage/
+extractors/jobspy/jobs.json
 orchestrator/storage/
+
+# Generated logs, test results and temp resume builds
+/logs/
+*.log
+test-results/
+temp-resume-*/
 
 # Binaries
 *.exe
@@ -31,6 +38,14 @@ test_output.txt
 .claude/settings.local.json
 .mcp.json
 .playwright-mcp/
+
+# Local agent tooling state (claude-flow / ruflo)
+.swarm/
+.claude-flow/
+.claude/memory.db
+.claude/helpers/
+.claude/proven-config.json
+.claude/.proven-config-version
 
 # Python
 **/__pycache__/

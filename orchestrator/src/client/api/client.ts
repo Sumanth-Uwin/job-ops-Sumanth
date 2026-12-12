@@ -24,6 +24,7 @@ import type {
   JobListItem,
   JobOutcome,
   JobSource,
+  JobSponsorFilter,
   JobsFeedResponse,
   JobsListResponse,
   JobsRevisionResponse,
@@ -403,6 +404,10 @@ export interface JobFeedQueryOptions {
   page?: number;
   pageSize?: number;
   search?: string;
+  /** Quick search on title, employer or location (sent as `q`). */
+  quickSearch?: string;
+  /** Visa-sponsor category. */
+  sponsor?: JobSponsorFilter;
   sources?: string[];
   location?: string;
   remoteType?: "remote" | "hybrid" | "onsite";
@@ -446,6 +451,8 @@ export async function getJobs(
   if (options?.page) params.set("page", String(options.page));
   if (options?.pageSize) params.set("pageSize", String(options.pageSize));
   if (options?.search) params.set("search", options.search);
+  if (options?.quickSearch) params.set("q", options.quickSearch);
+  if (options?.sponsor) params.set("sponsor", options.sponsor);
   if (options?.sources?.length)
     params.set("sources", options.sources.join(","));
   if (options?.location) params.set("location", options.location);

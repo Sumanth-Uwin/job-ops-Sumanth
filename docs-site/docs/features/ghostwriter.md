@@ -109,5 +109,5 @@ Compatibility thread endpoints remain, but UI behavior is one thread per job.
 ## Related pages
 
 - [Settings](/docs/next/features/settings)
-- [Reactive Resume](/docs/next/features/reactive-resume)
+- [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs)
 - [Orchestrator](/docs/next/features/orchestrator)

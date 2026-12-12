@@ -86,6 +86,7 @@ The footer estimate shows expected discovered jobs and resume-processing range.
 `Start run now` is disabled when:
 
 - a run is already in progress
+- a **Score all** run is in progress (the API returns `409`; pipeline runs and Score all never run together)
 - required save/run work is still in progress
 - no compatible sources are selected
 - no search terms are present

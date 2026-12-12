@@ -278,6 +278,99 @@ describe.sequential("Jobs API routes", () => {
     expect(res.status).toBe(400);
   });
 
+  it("quick-searches title, employer and location across all statuses (q)", async () => {
+    const { createJob, updateJob } = await import("@server/repositories/jobs");
+    const byTitle = await createJob({
+      source: "manual",
+      title: "Platform Wrangler",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/q-title",
+    });
+    const byEmployer = await createJob({
+      source: "manual",
+      title: "Engineer",
+      employer: "Wrangler Labs",
+      jobUrl: "https://example.com/job/q-employer",
+    });
+    const byLocation = await createJob({
+      source: "manual",
+      title: "Engineer",
+      employer: "Acme",
+      location: "Wrangler Falls, TX",
+      jobUrl: "https://example.com/job/q-location",
+    });
+    await createJob({
+      source: "manual",
+      title: "Engineer",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/q-description-only",
+      jobDescription: "You will wrangle data.",
+    });
+    await updateJob(byEmployer.id, { status: "skipped" });
+
+    const res = await fetch(
+      `${baseUrl}/api/jobs?q=wrangler&page=1&pageSize=10`,
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(
+      (body.data.jobs as Array<{ id: string }>).map((job) => job.id).sort(),
+    ).toEqual([byTitle.id, byEmployer.id, byLocation.id].sort());
+    expect(body.data.filtered).toBe(3);
+
+    const locked = await (
+      await fetch(
+        `${baseUrl}/api/jobs?q=wrangler&status=skipped&page=1&pageSize=10`,
+      )
+    ).json();
+    expect(locked.data.jobs.map((job: { id: string }) => job.id)).toEqual([
+      byEmployer.id,
+    ]);
+  });
+
+  it("filters by sponsor category on the server so paging and counts agree", async () => {
+    const { createJob, updateJob } = await import("@server/repositories/jobs");
+    const make = async (key: string, sponsorMatchScore: number | null) => {
+      const job = await createJob({
+        source: "manual",
+        title: `Sponsor ${key}`,
+        employer: "Acme",
+        jobUrl: `https://example.com/job/sponsor-${key}`,
+      });
+      if (sponsorMatchScore != null) {
+        await updateJob(job.id, { sponsorMatchScore });
+      }
+      return job.id;
+    };
+    const confirmedA = await make("a", 97);
+    const confirmedB = await make("b", 100);
+    await make("potential", 85);
+    await make("none", null);
+
+    const res = await fetch(
+      `${baseUrl}/api/jobs?sponsor=confirmed&open=true&page=1&pageSize=1`,
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.filtered).toBe(2);
+    expect(body.data.jobs).toHaveLength(1);
+    expect(body.data.openByStatus.discovered).toBe(2);
+
+    const all = await (
+      await fetch(`${baseUrl}/api/jobs?sponsor=confirmed`)
+    ).json();
+    expect(
+      (all.data.jobs as Array<{ id: string }>).map((job) => job.id).sort(),
+    ).toEqual([confirmedA, confirmedB].sort());
+  });
+
+  it("rejects an unknown sponsor category", async () => {
+    const res = await fetch(`${baseUrl}/api/jobs?sponsor=maybe`);
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.error.code).toBe("INVALID_REQUEST");
+  });
+
   it("ignores client-supplied pdfPath and coverLetterPath on PATCH", async () => {
     const { createJob, getJobById } = await import("@server/repositories/jobs");
     const job = await createJob({

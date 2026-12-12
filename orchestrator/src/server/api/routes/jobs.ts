@@ -45,12 +45,13 @@ import {
   APPLICATION_STAGES,
   EXPERIENCE_PRIORITY_VALUES,
   JOB_FEED_SORT_KEYS,
+  JOB_SPONSOR_FILTERS,
   type Job,
   type JobAction,
   type JobActionResponse,
   type JobActionResult,
   type JobActionStreamEvent,
-  type JobFeedFilters,
+  type JobFeedQueryFilters,
   type JobListItem,
   type JobStatus,
   type JobsFeedResponse,
@@ -257,6 +258,9 @@ const listJobsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional(),
   pageSize: z.coerce.number().int().min(1).max(200).optional(),
   search: z.string().optional(),
+  // Quick search (command bar): title/employer/location substring match.
+  q: z.string().trim().max(200).optional(),
+  sponsor: z.enum(JOB_SPONSOR_FILTERS).optional(),
   sources: z.string().optional(),
   location: z.string().optional(),
   remoteType: z.enum(["remote", "hybrid", "onsite"]).optional(),
@@ -577,7 +581,9 @@ function mapJobActionFailure(
 
 /**
  * GET /api/jobs - List jobs
- * Query params: status, page, pageSize, search, sources, location, remoteType, salaryMin, salaryMax, datePosted,
+ * Query params: status, page, pageSize, search, q (title/employer/location quick search), sponsor
+ * (confirmed|potential|not_found|unknown), sources, location, remoteType, salaryMin, salaryMax,
+ * datePosted (posting date; falls back to discovery date when unknown),
  * savedSearchId, experiencePriority (comma-separated), includeUnknownExperience (true|false, default true),
  * open (true = exclude closed jobs), sort (JOB_FEED_SORT_KEYS), sortDir (asc|desc).
  *
@@ -603,6 +609,8 @@ jobsRouter.get("/", async (req: Request, res: Response) => {
       page: requestedPage,
       pageSize: requestedPageSize,
       search,
+      q: quickSearch,
+      sponsor,
       sources,
       location,
       remoteType,
@@ -630,6 +638,8 @@ jobsRouter.get("/", async (req: Request, res: Response) => {
         : undefined;
     const hasFilters = !!(
       search ||
+      quickSearch ||
+      sponsor ||
       sources ||
       location ||
       remoteType ||
@@ -640,9 +650,11 @@ jobsRouter.get("/", async (req: Request, res: Response) => {
       experiencePriorities
     );
 
-    const filters: JobFeedFilters | undefined = hasFilters
+    const filters: JobFeedQueryFilters | undefined = hasFilters
       ? {
           search: search || undefined,
+          quickSearch: quickSearch || undefined,
+          sponsor,
           sources: sources?.split(",").filter(Boolean),
           location: location || undefined,
           remoteType,

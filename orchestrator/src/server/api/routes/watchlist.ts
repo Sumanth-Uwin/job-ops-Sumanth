@@ -9,7 +9,7 @@ import {
   updateScheduleSettings,
 } from "@server/services/scrape-scheduler";
 import { runWatchlistScrape } from "@server/services/watchlist-scraper";
-import { ATS_TYPES } from "@shared/types";
+import { ATS_TYPES, isWatchlistScraperAtsType } from "@shared/types";
 import { type Request, type Response, Router } from "express";
 import { z } from "zod";
 
@@ -82,9 +82,10 @@ watchlistRouter.post(
     }
 
     const entries = await watchlistRepo.listWatchlistEntries();
-    // Only Workday and iCIMS have a direct scraper; the rest run in the pipeline.
+    // Only platforms with a direct watchlist scraper; the rest are read by the
+    // pipeline run.
     const enabled = entries.filter(
-      (e) => e.enabled && (e.atsType === "workday" || e.atsType === "icims"),
+      (e) => e.enabled && isWatchlistScraperAtsType(e.atsType),
     );
 
     if (enabled.length === 0) {

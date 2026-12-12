@@ -90,6 +90,36 @@ describe("seedToWatchlistRow", () => {
     });
   });
 
+  it("keeps Avature and TalentBrew rows under their own platform", () => {
+    expect(
+      seedToWatchlistRow({
+        company: "National Bank",
+        platform: "avature",
+        token: null,
+        careersUrl: "https://emplois.bnc.ca/en_CA/careers",
+      })?.atsType,
+    ).toBe("avature");
+    expect(
+      seedToWatchlistRow({
+        company: "Acme",
+        platform: "talentbrew",
+        token: null,
+        careersUrl: "https://jobs.acme.com/",
+      })?.atsType,
+    ).toBe("talentbrew");
+  });
+
+  it("stores a platform the watchlist does not know as unknown", () => {
+    expect(
+      seedToWatchlistRow({
+        company: "Acme",
+        platform: "smartrecruiters",
+        token: null,
+        careersUrl: "https://careers.smartrecruiters.com/Acme",
+      })?.atsType,
+    ).toBe("unknown");
+  });
+
   it("skips a row with no usable address", () => {
     expect(
       seedToWatchlistRow({

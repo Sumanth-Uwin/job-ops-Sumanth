@@ -1,5 +1,9 @@
 import type { ExtractorSourceId } from "../extractors";
-import type { JobsListResponse, StoredExperiencePriority } from "./pipeline";
+import type {
+  JobFeedFilters,
+  JobsListResponse,
+  StoredExperiencePriority,
+} from "./pipeline";
 import type { LatexResumeMatchScore } from "./settings";
 
 export type JobStatus =
@@ -378,4 +382,78 @@ export type JobFeedSortDirection = "asc" | "desc";
  */
 export interface JobsFeedResponse<TJob = Job> extends JobsListResponse<TJob> {
   openByStatus?: Record<JobStatus, number>;
+}
+
+/** Visa-sponsor categories accepted by `GET /api/jobs?sponsor=`. */
+export const JOB_SPONSOR_FILTERS = [
+  "confirmed",
+  "potential",
+  "not_found",
+  "unknown",
+] as const;
+export type JobSponsorFilter = (typeof JOB_SPONSOR_FILTERS)[number];
+
+/** sponsorMatchScore at or above this is a confirmed sponsor. */
+export const SPONSOR_CONFIRMED_MIN_SCORE = 95;
+/** sponsorMatchScore at or above this (and below confirmed) is potential. */
+export const SPONSOR_POTENTIAL_MIN_SCORE = 80;
+
+/** Sponsor category for a sponsorMatchScore; null means not yet checked. */
+export function getSponsorCategory(
+  score: number | null | undefined,
+): JobSponsorFilter {
+  if (score == null) return "unknown";
+  if (score >= SPONSOR_CONFIRMED_MIN_SCORE) return "confirmed";
+  if (score >= SPONSOR_POTENTIAL_MIN_SCORE) return "potential";
+  return "not_found";
+}
+
+/**
+ * Effective salary range of a job. Structured amounts win; a single amount is
+ * used for both bounds; otherwise numbers are parsed from the free-text
+ * salary ("80k - 100k", "$90,000"). Returns null when nothing is parseable.
+ * Shared by the client comparator and the server feed filter/sort so both
+ * agree on which jobs match a salary filter.
+ */
+export function parseJobSalaryBounds(job: {
+  salaryMinAmount?: number | null;
+  salaryMaxAmount?: number | null;
+  salary?: string | null;
+}): { min: number; max: number } | null {
+  const minAmount = finiteOrNull(job.salaryMinAmount);
+  const maxAmount = finiteOrNull(job.salaryMaxAmount);
+  if (minAmount != null) {
+    return { min: minAmount, max: maxAmount ?? minAmount };
+  }
+  if (maxAmount != null) return { min: maxAmount, max: maxAmount };
+  if (!job.salary) return null;
+
+  const normalized = job.salary.toLowerCase().replace(/,/g, "");
+  const values: number[] = [];
+  for (const match of normalized.matchAll(/(\d+(?:\.\d+)?)\s*k\b/g)) {
+    values.push(Math.round(Number.parseFloat(match[1]) * 1000));
+  }
+  for (const match of normalized.matchAll(/(\d{4,6}(?:\.\d+)?)/g)) {
+    values.push(Math.round(Number.parseFloat(match[1])));
+  }
+  if (values.length === 0) return null;
+  return { min: Math.min(...values), max: Math.max(...values) };
+}
+
+function finiteOrNull(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * Server-side feed filters: the persisted/saved-search shape plus refinements
+ * that only make sense on the live feed query.
+ */
+export interface JobFeedQueryFilters extends JobFeedFilters {
+  /** Only jobs in this visa-sponsor category (see getSponsorCategory). */
+  sponsor?: JobSponsorFilter;
+  /**
+   * Quick search (command bar): case-insensitive substring match on title,
+   * employer or location. Unlike `search`, it skips the job description.
+   */
+  quickSearch?: string;
 }

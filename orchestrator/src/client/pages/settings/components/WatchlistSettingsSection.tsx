@@ -206,7 +206,9 @@ export const WatchlistSettingsSection: React.FC<
       <div className="space-y-6">
         <p className="text-sm text-muted-foreground">
           Monitor company career pages on Workday and iCIMS. Jobs discovered here
-          are imported into the pipeline automatically.
+          are imported into the pipeline automatically. "Scrape All" also reads
+          Greenhouse, Lever, Ashby and custom pages; Phenom, SuccessFactors,
+          Avature and TalentBrew companies are read when the pipeline runs.
         </p>
 
         {/* Add new entry */}

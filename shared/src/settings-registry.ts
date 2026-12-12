@@ -627,6 +627,16 @@ export const settingsRegistry = {
     kind: "string" as const,
     schema: z.string().max(200000),
   },
+  // Company list for the Avature extractor, built from the watchlist.
+  avatureWatchlist: {
+    kind: "string" as const,
+    schema: z.string().max(200000),
+  },
+  // Company list for the TalentBrew extractor, built from the watchlist.
+  talentbrewWatchlist: {
+    kind: "string" as const,
+    schema: z.string().max(200000),
+  },
   // "1" once the company seed file has been copied into the watchlist.
   targetsSeeded: {
     kind: "string" as const,

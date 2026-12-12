@@ -66,10 +66,10 @@ Welcome to the JobOps documentation. This site contains guides for setup, config
   - Webhooks, service accounts, and basic auth controls
   - Backup scheduling, scoring thresholds, and danger-zone cleanup tools
 
-- **[Reactive Resume](/docs/next/features/reactive-resume)**
-  - Base resume selection and RxResume integration
-  - Project inclusion controls (must-include, AI-selectable, max)
-  - PDF renderer options and troubleshooting
+- **[Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs)**
+  - Upload LaTeX resumes and let JobOps pick the best match per job
+  - Tailored PDFs compiled locally with `tectonic`
+  - Cover letter template and troubleshooting
 
 - **[Applications Overview](/docs/next/features/overview)**
   - Applications-per-day trend
@@ -102,8 +102,6 @@ Welcome to the JobOps documentation. This site contains guides for setup, config
 ## Extractors
 
 - **[Extractors Overview](/docs/next/extractors/overview)**
-- **[Gradcracker](/docs/next/extractors/gradcracker)**
-- **[UKVisaJobs](/docs/next/extractors/ukvisajobs)**
 - **[JobSpy](/docs/next/extractors/jobspy)**
 - **[Manual Import](/docs/next/extractors/manual)**
 
@@ -120,7 +118,7 @@ Welcome to the JobOps documentation. This site contains guides for setup, config
 1. **Job Discovery**: Automatically find jobs from multiple sources.
 2. **AI Scoring**: Rank jobs by suitability for your profile.
 3. **Resume Tailoring**: Generate custom resumes for each job.
-4. **PDF Export**: Create tailored PDFs from RxResume-backed resume data using either RxResume export or the local LaTeX renderer.
+4. **PDF Export**: Create tailored PDFs from your uploaded LaTeX resumes, compiled locally with `tectonic`.
 5. **Application Tracking**: Monitor your applied jobs.
 6. **Email Tracking**: Auto-track post-application responses.
 

@@ -770,33 +770,68 @@ console.log("🔧 Running database migrations...");
 // One-time rebuild for databases created before the watchlist could hold every
 // platform. Its table had a CHECK that allowed only workday and icims, and SQLite
 // cannot drop a CHECK, so the table is copied into a new one. The check makes it
-// run once.
+// run once. The ats_type column has no CHECK on current databases, so adding a
+// platform to ATS_TYPES (e.g. avature, talentbrew) needs no table change.
+//
+// The old table may or may not already have the later schedule columns, so only
+// the columns both tables share are copied; the ALTER TABLE migrations below
+// add any that are missing. The copy runs in one transaction and rolls back on
+// failure so the original table is never lost.
 const watchlistTable = sqlite
   .prepare(
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'watchlist_entries'",
   )
   .get() as { sql: string } | undefined;
-if (watchlistTable?.sql.includes("CHECK(ats_type")) {
-  sqlite.exec(`
-    BEGIN;
-    CREATE TABLE watchlist_entries_rebuilt (
-      id TEXT PRIMARY KEY,
-      ats_type TEXT NOT NULL,
-      company_name TEXT NOT NULL,
-      career_url TEXT NOT NULL,
-      enabled INTEGER NOT NULL DEFAULT 1,
-      last_scraped_at TEXT,
-      last_job_count INTEGER NOT NULL DEFAULT 0,
-      last_error TEXT,
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-    );
-    INSERT INTO watchlist_entries_rebuilt SELECT * FROM watchlist_entries;
-    DROP TABLE watchlist_entries;
-    ALTER TABLE watchlist_entries_rebuilt RENAME TO watchlist_entries;
-    CREATE INDEX IF NOT EXISTS idx_watchlist_entries_ats_type ON watchlist_entries(ats_type);
-    COMMIT;
-  `);
+if (watchlistTable && /CHECK\s*\(\s*ats_type/i.test(watchlistTable.sql)) {
+  const rebuiltColumns = [
+    "id",
+    "ats_type",
+    "company_name",
+    "career_url",
+    "enabled",
+    "last_scraped_at",
+    "last_job_count",
+    "last_error",
+    "next_scrape_at",
+    "interval_minutes",
+    "content_hash",
+    "created_at",
+    "updated_at",
+  ];
+  const existingColumns = new Set(
+    (
+      sqlite.prepare("PRAGMA table_info(watchlist_entries)").all() as Array<{
+        name: string;
+      }>
+    ).map((column) => column.name),
+  );
+  const copied = rebuiltColumns
+    .filter((column) => existingColumns.has(column))
+    .join(", ");
+  sqlite.transaction(() => {
+    sqlite.exec(`
+      CREATE TABLE watchlist_entries_rebuilt (
+        id TEXT PRIMARY KEY,
+        ats_type TEXT NOT NULL,
+        company_name TEXT NOT NULL,
+        career_url TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        last_scraped_at TEXT,
+        last_job_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        next_scrape_at TEXT,
+        interval_minutes INTEGER NOT NULL DEFAULT 720,
+        content_hash TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      );
+      INSERT INTO watchlist_entries_rebuilt (${copied})
+        SELECT ${copied} FROM watchlist_entries;
+      DROP TABLE watchlist_entries;
+      ALTER TABLE watchlist_entries_rebuilt RENAME TO watchlist_entries;
+      CREATE INDEX IF NOT EXISTS idx_watchlist_entries_ats_type ON watchlist_entries(ats_type);
+    `);
+  })();
   console.log("✅ Rebuilt watchlist_entries to allow all platforms");
 }
 

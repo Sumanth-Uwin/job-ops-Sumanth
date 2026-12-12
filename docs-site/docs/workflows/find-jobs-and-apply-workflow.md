@@ -52,7 +52,7 @@ For each discovered job:
 
 `ready` jobs are the primary application queue.
 
-These jobs already have tailored PDFs generated for the specific job description, using the workflow described in [Reactive Resume](../features/reactive-resume).
+These jobs already have tailored PDFs generated for the specific job description, using the workflow described in [Resumes and PDF Generation](../features/resumes-and-pdfs).
 
 At this stage:
 
@@ -93,7 +93,7 @@ Once a job is marked `applied`, it becomes part of:
 ## Related pages
 
 - [Orchestrator](../features/orchestrator)
-- [Reactive Resume](../features/reactive-resume)
+- [Resumes and PDF Generation](../features/resumes-and-pdfs)
 - [Settings](../features/settings)
 - [Overview](../features/overview)
 - [Post-Application Workflow](./post-application-workflow)

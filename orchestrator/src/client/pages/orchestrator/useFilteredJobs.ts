@@ -1,108 +1,39 @@
 import type { JobListItem, JobSource, JobStatus } from "@shared/types";
 import { useMemo } from "react";
-import type {
-  FilterTab,
-  JobSort,
-  SalaryFilter,
-  SponsorFilter,
-} from "./constants";
-import { compareJobs, parseSalaryBounds } from "./utils";
-
-const getSponsorCategory = (score: number | null): SponsorFilter => {
-  if (score == null) return "unknown";
-  if (score >= 95) return "confirmed";
-  if (score >= 80) return "potential";
-  return "not_found";
-};
+import { type FilterTab, type JobSort, tabs } from "./constants";
+import { compareJobs } from "./utils";
 
 /**
- * Statuses fetched from the server for each feed tab. Must stay in sync with
- * the tab filtering below; an empty list means every status. All tabs also
- * exclude closed jobs (closedAt set).
+ * Statuses fetched from the server for each feed tab, derived from `tabs` so
+ * the fetch scope and the detail-panel visibility rule cannot drift apart. An
+ * empty list means every status. All tabs also exclude closed jobs.
  */
-export const TAB_FEED_STATUSES: Record<FilterTab, JobStatus[]> = {
-  ready: ["ready", "processing"],
-  discovered: ["discovered", "processing"],
-  applied: ["applied"],
-  all: [],
-};
+export const TAB_FEED_STATUSES: Record<FilterTab, JobStatus[]> =
+  Object.fromEntries(tabs.map((tab) => [tab.id, tab.statuses])) as Record<
+    FilterTab,
+    JobStatus[]
+  >;
 
+/**
+ * Visible rows of the current feed page. Status, source, sponsor, salary and
+ * the other feed filters are applied by the server (so paging and counts stay
+ * correct); this only guards against rows that no longer belong to the tab
+ * (e.g. an optimistic status change before the refetch) and re-applies the
+ * sort with the client comparator.
+ */
 export const useFilteredJobs = (
   jobs: JobListItem[],
   activeTab: FilterTab,
   sourceFilter: JobSource | "all",
-  sponsorFilter: SponsorFilter,
-  salaryFilter: SalaryFilter,
   sort: JobSort,
 ) =>
   useMemo(() => {
-    let filtered = [...jobs];
-
-    if (activeTab === "ready") {
-      filtered = filtered.filter(
-        (job) => job.status === "ready" || job.status === "processing",
-      );
-    } else if (activeTab === "discovered") {
-      filtered = filtered.filter(
-        (job) => job.status === "discovered" || job.status === "processing",
-      );
-    } else if (activeTab === "applied") {
-      filtered = filtered.filter((job) => job.status === "applied");
-    } else if (activeTab === "all") {
-      filtered = filtered.filter((job) => job.closedAt == null);
-    }
-
-    if (activeTab !== "all") {
-      filtered = filtered.filter((job) => job.closedAt == null);
-    }
-
-    if (sourceFilter !== "all") {
-      filtered = filtered.filter((job) => job.source === sourceFilter);
-    }
-
-    if (sponsorFilter !== "all") {
-      filtered = filtered.filter(
-        (job) => getSponsorCategory(job.sponsorMatchScore) === sponsorFilter,
-      );
-    }
-
-    const hasMin =
-      typeof salaryFilter.min === "number" &&
-      Number.isFinite(salaryFilter.min) &&
-      salaryFilter.min > 0;
-    const hasMax =
-      typeof salaryFilter.max === "number" &&
-      Number.isFinite(salaryFilter.max) &&
-      salaryFilter.max > 0;
-
-    if (
-      (salaryFilter.mode === "at_least" && hasMin) ||
-      (salaryFilter.mode === "at_most" && hasMax) ||
-      (salaryFilter.mode === "between" && (hasMin || hasMax))
-    ) {
-      filtered = filtered.filter((job) => {
-        const bounds = parseSalaryBounds(job);
-        if (!bounds) return false;
-
-        if (salaryFilter.mode === "at_least") {
-          return hasMin ? bounds.max >= (salaryFilter.min as number) : true;
-        }
-
-        if (salaryFilter.mode === "at_most") {
-          return hasMax ? bounds.min <= (salaryFilter.max as number) : true;
-        }
-
-        const min = hasMin ? (salaryFilter.min as number) : null;
-        const max = hasMax ? (salaryFilter.max as number) : null;
-
-        if (min != null && max != null) {
-          return bounds.max >= min && bounds.min <= max;
-        }
-        if (min != null) return bounds.max >= min;
-        if (max != null) return bounds.min <= max;
-        return true;
-      });
-    }
-
-    return [...filtered].sort((a, b) => compareJobs(a, b, sort));
-  }, [jobs, activeTab, sourceFilter, sponsorFilter, salaryFilter, sort]);
+    const statuses = TAB_FEED_STATUSES[activeTab];
+    const filtered = jobs.filter(
+      (job) =>
+        job.closedAt == null &&
+        (statuses.length === 0 || statuses.includes(job.status)) &&
+        (sourceFilter === "all" || job.source === sourceFilter),
+    );
+    return filtered.sort((a, b) => compareJobs(a, b, sort));
+  }, [jobs, activeTab, sourceFilter, sort]);

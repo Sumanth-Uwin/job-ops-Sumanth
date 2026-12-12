@@ -7,6 +7,7 @@ import type {
   JobFeedSortDirection,
   JobFeedSortKey,
   JobListItem,
+  JobSponsorFilter,
   JobStatus,
 } from "@shared/types";
 import { useQueryClient } from "@tanstack/react-query";
@@ -98,6 +99,7 @@ export interface FeedFilterParams {
   experiencePriorities?: ExperiencePriority[];
   includeUnknownExperience?: boolean;
   search?: string;
+  sponsor?: JobSponsorFilter;
   sources?: string[];
   location?: string;
   remoteType?: "remote" | "hybrid" | "onsite";
@@ -200,7 +202,7 @@ export const useOrchestratorData = (
   );
 
   const loadSelectedJob = useCallback(
-    async (jobId: string) => {
+    async (jobId: string, options?: { quiet?: boolean }) => {
       const seq = ++selectedJobRequestSeqRef.current;
       try {
         const fullJob = await queryClient.fetchQuery({
@@ -216,6 +218,15 @@ export const useOrchestratorData = (
           setSelectedJob(fullJob);
         }
       } catch (error) {
+        if (options?.quiet) {
+          if (
+            selectedJobId === jobId &&
+            seq === selectedJobRequestSeqRef.current
+          ) {
+            setSelectedJob(null);
+          }
+          return;
+        }
         const message =
           error instanceof Error
             ? error.message
@@ -252,6 +263,7 @@ export const useOrchestratorData = (
         page: feedFilters?.page ?? 1,
         pageSize: feedFilters?.pageSize ?? 50,
         search: feedFilters?.search || undefined,
+        sponsor: feedFilters?.sponsor,
         sources: feedFilters?.sources?.length ? feedFilters.sources : undefined,
         location: feedFilters?.location || undefined,
         remoteType: feedFilters?.remoteType,
@@ -492,7 +504,14 @@ export const useOrchestratorData = (
       (job) => job.id === selectedJobId,
     );
     if (!selectedJobListItem) {
-      setSelectedJob(null);
+      // Selected job is not on the loaded page (e.g. picked from the command
+      // bar's server-side search, or on another page of the tab). Load it
+      // directly; the page decides whether it belongs to the active tab.
+      // Quiet: a deleted/unknown id just clears the panel.
+      setSelectedJob((current) =>
+        current?.id === selectedJobId ? current : null,
+      );
+      void loadSelectedJob(selectedJobId, { quiet: true });
       return;
     }
 

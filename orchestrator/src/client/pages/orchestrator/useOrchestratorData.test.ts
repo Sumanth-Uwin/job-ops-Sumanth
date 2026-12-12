@@ -746,4 +746,56 @@ describe("useOrchestratorData", () => {
       expect((result.current.selectedJob as any)?.id).toBe("job-1");
     });
   });
+
+  it("loads a selected job that is not on the current feed page", async () => {
+    vi.mocked(api.getJob).mockResolvedValue({
+      id: "off-page",
+      status: "skipped",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    } as any);
+
+    const { result } = renderHook(() => useOrchestratorData("off-page"));
+
+    await waitFor(() => {
+      expect((result.current.jobs[0] as any)?.id).toBe("initial");
+    });
+    await waitFor(() => {
+      expect(api.getJob).toHaveBeenCalledWith("off-page");
+      expect((result.current.selectedJob as any)?.id).toBe("off-page");
+    });
+  });
+
+  it("quietly clears an off-page selection that cannot be loaded", async () => {
+    const { toast } = await import("sonner");
+    vi.mocked(api.getJob).mockRejectedValue(new Error("Job not found"));
+
+    const { result } = renderHook(() => useOrchestratorData("missing"));
+
+    await waitFor(() => {
+      expect(api.getJob).toHaveBeenCalledWith("missing");
+    });
+    await waitFor(() => {
+      expect(result.current.selectedJob).toBeNull();
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("forwards sponsor and salary feed filters to the jobs API", async () => {
+    const feedFilters = {
+      sponsor: "potential" as const,
+      salaryMin: 50000,
+      statuses: ["ready", "processing"] as JobStatus[],
+    };
+    renderHook(() => useOrchestratorData(null, feedFilters));
+
+    await waitFor(() => {
+      expect(api.getJobs).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sponsor: "potential",
+          salaryMin: 50000,
+          statuses: ["ready", "processing"],
+        }),
+      );
+    });
+  });
 });

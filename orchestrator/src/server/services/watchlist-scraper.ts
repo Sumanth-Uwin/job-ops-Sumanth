@@ -4,7 +4,12 @@ import { matchSavedSearchesStep } from "@server/pipeline/steps/match-saved-searc
 import { createJobs, getJobIdsByUrls } from "@server/repositories/jobs";
 import * as settingsRepo from "@server/repositories/settings";
 import * as watchlistRepo from "@server/repositories/watchlist";
-import type { AtsType, CreateJobInput, WatchlistEntry } from "@shared/types";
+import {
+  type CreateJobInput,
+  isWatchlistScraperAtsType,
+  type WatchlistEntry,
+  type WatchlistScraperAtsType,
+} from "@shared/types";
 import type { BoardProvider } from "../../../../extractors/ats-boards/src/boards";
 import {
   createRunBudget,
@@ -165,7 +170,9 @@ async function scrapeCustom(
 
 // Workday, iCIMS, the three board platforms and custom careers pages are
 // scraped here. Phenom and SuccessFactors are read by the pipeline run instead.
-const scrapersByType: Partial<Record<AtsType, WatchlistScraper>> = {
+// Keyed by WATCHLIST_SCRAPER_ATS_TYPES so the compiler catches drift with the
+// due-list / "Scrape all" filters that rely on that shared list.
+const scrapersByType: Record<WatchlistScraperAtsType, WatchlistScraper> = {
   workday: scrapeWorkday,
   icims: scrapeIcims,
   greenhouse: scrapeGreenhouse,
@@ -251,7 +258,9 @@ export async function runWatchlistScrape(
   entry: WatchlistEntry,
   now: Date = new Date(),
 ): Promise<WatchlistScrapeResult> {
-  const scraper = scrapersByType[entry.atsType];
+  const scraper = isWatchlistScraperAtsType(entry.atsType)
+    ? scrapersByType[entry.atsType]
+    : undefined;
   if (!scraper) {
     const error = `Unknown ATS type: ${entry.atsType}`;
     await finishScrape(entry, now, 0, error, false);

@@ -9,13 +9,17 @@ import {
   EXPERIENCE_PRIORITY_UNKNOWN,
   type ExperiencePriority,
   type Job,
-  type JobFeedFilters,
+  type JobFeedQueryFilters,
   type JobFeedSortDirection,
   type JobFeedSortKey,
   type JobListItem,
   type JobStatus,
+  type JobSponsorFilter,
   type JobsRevisionResponse,
+  parseJobSalaryBounds,
   type RemoteTypeFilter,
+  SPONSOR_CONFIRMED_MIN_SCORE,
+  SPONSOR_POTENTIAL_MIN_SCORE,
   type StoredExperiencePriority,
   type UpdateJobInput,
 } from "@shared/types";
@@ -30,7 +34,6 @@ import {
   isNull,
   like,
   lt,
-  lte,
   ne,
   or,
   type SQL,
@@ -151,6 +154,84 @@ function datePostedThreshold(filter: DatePostedFilter): string {
   return now.toISOString();
 }
 
+/**
+ * Effective posting day (YYYY-MM-DD) of a job. `date_posted` comes from many
+ * extractors in mixed formats; only values that start with an ISO calendar
+ * date are trusted. Everything else (NULL, relative "3d ago", epoch strings)
+ * falls back to the day the job was discovered, the closest upper bound we
+ * have on its posting date.
+ */
+const effectivePostedDay = sql`(CASE WHEN ${jobs.datePosted} GLOB '[0-9][0-9][0-9][0-9]-[0-1][0-9]-[0-3][0-9]*' THEN substr(${jobs.datePosted}, 1, 10) ELSE substr(${jobs.discoveredAt}, 1, 10) END)`;
+
+function datePostedCondition(filter: DatePostedFilter): SQL {
+  const thresholdDay = datePostedThreshold(filter).slice(0, 10);
+  return sql`${effectivePostedDay} >= ${thresholdDay}`;
+}
+
+function sponsorCondition(sponsor: JobSponsorFilter): SQL {
+  switch (sponsor) {
+    case "confirmed":
+      return gte(jobs.sponsorMatchScore, SPONSOR_CONFIRMED_MIN_SCORE);
+    case "potential":
+      return and(
+        gte(jobs.sponsorMatchScore, SPONSOR_POTENTIAL_MIN_SCORE),
+        lt(jobs.sponsorMatchScore, SPONSOR_CONFIRMED_MIN_SCORE),
+      )!;
+    case "not_found":
+      return lt(jobs.sponsorMatchScore, SPONSOR_POTENTIAL_MIN_SCORE);
+    case "unknown":
+      return isNull(jobs.sponsorMatchScore);
+  }
+}
+
+/** Case-insensitive (ASCII) substring match with LIKE wildcards escaped. */
+function containsLiteral(column: AnyColumn, term: string): SQL {
+  const escaped = term.replace(/[\\%_]/g, (char) => `\\${char}`);
+  return sql`${column} LIKE ${`%${escaped}%`} ESCAPE '\\'`;
+}
+
+/*
+ * Salary bounds come from a SQLite user function so the server filter and
+ * sort use exactly the same parser as the client (structured amounts, else
+ * numbers parsed from the free-text salary, which most extractors only
+ * provide). Registered lazily, once per connection.
+ */
+const SALARY_MIN_FN = "jobops_salary_min";
+const SALARY_MAX_FN = "jobops_salary_max";
+const salaryFnClients = new WeakSet<object>();
+
+type SqliteFunctionHost = {
+  function: (
+    name: string,
+    options: { deterministic: boolean },
+    fn: (...args: unknown[]) => unknown,
+  ) => unknown;
+};
+
+function ensureSalaryFunctions(): void {
+  const client = (db as { $client?: unknown }).$client as
+    | SqliteFunctionHost
+    | undefined;
+  if (!client || typeof client.function !== "function") return;
+  if (salaryFnClients.has(client)) return;
+  const bound =
+    (which: "min" | "max") =>
+    (minAmount: unknown, maxAmount: unknown, salary: unknown) => {
+      const bounds = parseJobSalaryBounds({
+        salaryMinAmount: typeof minAmount === "number" ? minAmount : null,
+        salaryMaxAmount: typeof maxAmount === "number" ? maxAmount : null,
+        salary: typeof salary === "string" ? salary : null,
+      });
+      return bounds ? bounds[which] : null;
+    };
+  client.function(SALARY_MIN_FN, { deterministic: true }, bound("min"));
+  client.function(SALARY_MAX_FN, { deterministic: true }, bound("max"));
+  salaryFnClients.add(client);
+}
+
+const salaryMinExpr = sql`${sql.raw(SALARY_MIN_FN)}(${jobs.salaryMinAmount}, ${jobs.salaryMaxAmount}, ${jobs.salary})`;
+const salaryMaxExpr = sql`${sql.raw(SALARY_MAX_FN)}(${jobs.salaryMinAmount}, ${jobs.salaryMaxAmount}, ${jobs.salary})`;
+
 function remoteTypeCondition(remoteType: RemoteTypeFilter): SQL {
   switch (remoteType) {
     case "remote":
@@ -207,7 +288,7 @@ export interface JobFeedSort {
 
 /** Non-status feed conditions (search, source, salary, experience, ...). */
 function buildFeedFilterConditions(
-  filters: JobFeedFilters | undefined,
+  filters: JobFeedQueryFilters | undefined,
   openOnly: boolean,
 ): SQL[] {
   const conditions: SQL[] = [];
@@ -227,6 +308,17 @@ function buildFeedFilterConditions(
     );
   }
 
+  const quickSearch = filters?.quickSearch?.trim();
+  if (quickSearch) {
+    conditions.push(
+      or(
+        containsLiteral(jobs.title, quickSearch),
+        containsLiteral(jobs.employer, quickSearch),
+        containsLiteral(jobs.location, quickSearch),
+      )!,
+    );
+  }
+
   if (filters?.sources && filters.sources.length > 0) {
     conditions.push(inArray(jobs.source, filters.sources));
   }
@@ -239,17 +331,22 @@ function buildFeedFilterConditions(
     conditions.push(remoteTypeCondition(filters.remoteType));
   }
 
-  if (filters?.salaryMin != null) {
-    conditions.push(gte(jobs.salaryMaxAmount, filters.salaryMin));
+  // Range overlap on the effective salary bounds; jobs with no parseable
+  // salary never match. Non-positive bounds mean "no bound", as in the UI.
+  if (filters?.salaryMin != null && filters.salaryMin > 0) {
+    conditions.push(sql`${salaryMaxExpr} >= ${filters.salaryMin}`);
   }
 
-  if (filters?.salaryMax != null) {
-    conditions.push(lte(jobs.salaryMinAmount, filters.salaryMax));
+  if (filters?.salaryMax != null && filters.salaryMax > 0) {
+    conditions.push(sql`${salaryMinExpr} <= ${filters.salaryMax}`);
+  }
+
+  if (filters?.sponsor) {
+    conditions.push(sponsorCondition(filters.sponsor));
   }
 
   if (filters?.datePosted) {
-    const threshold = datePostedThreshold(filters.datePosted);
-    conditions.push(gte(jobs.discoveredAt, threshold));
+    conditions.push(datePostedCondition(filters.datePosted));
   }
 
   if (filters?.savedSearchId) {
@@ -289,8 +386,8 @@ function feedOrderBy(sort: JobFeedSort | undefined): SQL[] {
       return [...nullsLast(jobs.suitabilityScore, direction), ...tiebreak];
     case "salary":
       return [
-        ...nullsLast(jobs.salaryMaxAmount, direction),
-        ...nullsLast(jobs.salaryMinAmount, direction),
+        ...nullsLast(salaryMaxExpr, direction),
+        ...nullsLast(salaryMinExpr, direction),
         ...tiebreak,
       ];
     case "discoveredAt":
@@ -313,7 +410,7 @@ function feedOrderBy(sort: JobFeedSort | undefined): SQL[] {
  */
 export async function getFilteredJobListItems(args: {
   statuses?: JobStatus[];
-  filters?: JobFeedFilters;
+  filters?: JobFeedQueryFilters;
   /** Exclude closed jobs (closedAt IS NOT NULL). */
   openOnly?: boolean;
   sort?: JobFeedSort;
@@ -321,6 +418,7 @@ export async function getFilteredJobListItems(args: {
   pageSize?: number;
 }): Promise<PaginatedJobsResult> {
   const { statuses, filters, openOnly = false, sort } = args;
+  ensureSalaryFunctions();
   const conditions = buildFeedFilterConditions(filters, openOnly);
 
   const statusWhereClause =
@@ -364,8 +462,9 @@ export async function getFilteredJobListItems(args: {
  * feed filters. Used for feed tab badges.
  */
 export async function getOpenJobStatusCounts(
-  filters?: JobFeedFilters,
+  filters?: JobFeedQueryFilters,
 ): Promise<Record<JobStatus, number>> {
+  ensureSalaryFunctions();
   const conditions = buildFeedFilterConditions(filters, true);
   const rows = await db
     .select({ status: jobs.status, count: sql<number>`count(*)` })

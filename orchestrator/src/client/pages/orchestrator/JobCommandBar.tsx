@@ -15,6 +15,7 @@ import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { bucketQueryLength, trackProductEvent } from "@/lib/analytics";
 import type { FilterTab } from "./constants";
 import {
+  type CommandBarSearchFn,
   extractLeadingAtToken,
   getFilterTab,
   getLockMatchesFromAliasPrefix,
@@ -28,6 +29,7 @@ import {
 import { JobCommandBarLockBadge } from "./JobCommandBarLockBadge";
 import { JobCommandBarLockSuggestions } from "./JobCommandBarLockSuggestions";
 import { JobRowContent } from "./JobRowContent";
+import { useCommandBarSearch } from "./useCommandBarSearch";
 
 interface JobCommandBarProps {
   jobs: JobListItem[];
@@ -35,6 +37,11 @@ interface JobCommandBarProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   enabled?: boolean;
+  /**
+   * Server-side search across every job. When omitted the bar only searches
+   * `jobs` (the loaded feed page).
+   */
+  searchJobs?: CommandBarSearchFn;
 }
 
 export const JobCommandBar: React.FC<JobCommandBarProps> = ({
@@ -43,6 +50,7 @@ export const JobCommandBar: React.FC<JobCommandBarProps> = ({
   open,
   onOpenChange,
   enabled = true,
+  searchJobs,
 }) => {
   const lockDialogAccentClass: Record<StatusLock, string> = {
     ready:
@@ -93,11 +101,19 @@ export const JobCommandBar: React.FC<JobCommandBarProps> = ({
     { enabled },
   );
 
+  const { candidateJobs, isSearching } = useCommandBarSearch({
+    jobs,
+    query,
+    activeLock,
+    isOpen,
+    searchJobs,
+  });
+
   const normalizedQuery = query.trim().toLowerCase();
   const scopedJobs = useMemo(() => {
-    if (!activeLock) return jobs;
-    return jobs.filter((job) => jobMatchesLock(job, activeLock));
-  }, [activeLock, jobs]);
+    if (!activeLock) return candidateJobs;
+    return candidateJobs.filter((job) => jobMatchesLock(job, activeLock));
+  }, [activeLock, candidateJobs]);
 
   const groupedJobs = useMemo(
     () => groupJobsForCommandBar(scopedJobs, normalizedQuery),
@@ -169,7 +185,8 @@ export const JobCommandBar: React.FC<JobCommandBarProps> = ({
     >
       <DialogTitle className="sr-only">Job Search</DialogTitle>
       <DialogDescription className="sr-only">
-        Search jobs across all states by job title or company name.
+        Search jobs across all states by job title, company name or
+        location.
       </DialogDescription>
       <CommandInput
         placeholder="Search jobs by job title or company name..."
@@ -187,7 +204,9 @@ export const JobCommandBar: React.FC<JobCommandBarProps> = ({
         status. Backspace on empty search clears the lock.
       </div>
       <CommandList className="max-h-[65vh]">
-        <CommandEmpty>No jobs found.</CommandEmpty>
+        <CommandEmpty>
+          {isSearching ? "Searching..." : "No jobs found."}
+        </CommandEmpty>
         {!activeLock && (
           <JobCommandBarLockSuggestions
             suggestions={lockSuggestions}
@@ -206,7 +225,7 @@ export const JobCommandBar: React.FC<JobCommandBarProps> = ({
                     <CommandItem
                       key={job.id}
                       value={`${job.id} ${job.title} ${job.employer}`}
-                      keywords={[job.title, job.employer]}
+                      keywords={[job.title, job.employer, job.location ?? ""]}
                       onSelect={() => {
                         trackProductEvent("jobs_command_bar_job_selected", {
                           had_status_lock: Boolean(activeLock),

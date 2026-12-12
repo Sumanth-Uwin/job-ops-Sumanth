@@ -27,6 +27,16 @@ vi.mock("../db/index", async () => {
   return { db: drizzle(sqlite, { schema }), schema, sqlite };
 });
 
+// Settings live in a plain map so syncWatchlistSettings can be checked without
+// the settings table. targetsSeeded is preset so the seed file is not loaded.
+const settingsStore = vi.hoisted(() => new Map<string, string | null>());
+vi.mock("./settings", () => ({
+  getSetting: vi.fn(async (key: string) => settingsStore.get(key) ?? null),
+  setSetting: vi.fn(async (key: string, value: string | null) => {
+    settingsStore.set(key, value);
+  }),
+}));
+
 import type Database from "better-sqlite3";
 import * as watchlistRepo from "./watchlist";
 
@@ -43,17 +53,21 @@ function insert(
     enabled?: number;
     nextScrapeAt?: string | null;
     interval?: number;
+    atsType?: string;
+    careerUrl?: string;
   } = {},
 ) {
   sqlite
     .prepare(
       `INSERT INTO watchlist_entries
         (id, ats_type, company_name, career_url, enabled, next_scrape_at, interval_minutes)
-       VALUES (?, 'greenhouse', ?, 'https://boards.greenhouse.io/x', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       id,
+      opts.atsType ?? "greenhouse",
       `Company ${id}`,
+      opts.careerUrl ?? "https://boards.greenhouse.io/x",
       opts.enabled ?? 1,
       opts.nextScrapeAt ?? null,
       opts.interval ?? 720,
@@ -89,6 +103,31 @@ describe("listDueWatchlistEntries", () => {
       "exactly-now",
       "past",
       "unset",
+    ]);
+  });
+
+  it("skips platforms the watchlist scraper cannot read", async () => {
+    insert("greenhouse", { atsType: "greenhouse" });
+    insert("workday", { atsType: "workday" });
+    insert("icims", { atsType: "icims" });
+    insert("lever", { atsType: "lever" });
+    insert("ashby", { atsType: "ashby" });
+    insert("custom", { atsType: "custom" });
+    insert("phenom", { atsType: "phenom" });
+    insert("successfactors", { atsType: "successfactors" });
+    insert("avature", { atsType: "avature" });
+    insert("talentbrew", { atsType: "talentbrew" });
+    insert("unknown", { atsType: "unknown" });
+
+    const due = await watchlistRepo.listDueWatchlistEntries(NOW);
+
+    expect(due.map((e) => e.id).sort()).toEqual([
+      "ashby",
+      "custom",
+      "greenhouse",
+      "icims",
+      "lever",
+      "workday",
     ]);
   });
 
@@ -137,5 +176,56 @@ describe("schedule writes", () => {
     expect(nextScrapeAtOf("z")).toBe("2026-06-01T13:00:00.000Z");
     const entry = await watchlistRepo.getWatchlistEntry("z");
     expect(entry?.lastError).toBe("blocked");
+  });
+});
+
+describe("syncWatchlistSettings", () => {
+  beforeEach(() => {
+    sqlite.exec("DELETE FROM watchlist_entries");
+    settingsStore.clear();
+    settingsStore.set("targetsSeeded", "1");
+  });
+
+  it("writes the Avature and TalentBrew company lists from enabled entries", async () => {
+    insert("bnc", {
+      atsType: "avature",
+      careerUrl: "https://emplois.bnc.ca/en_CA/careers",
+    });
+    insert("off", {
+      atsType: "avature",
+      enabled: 0,
+      careerUrl: "https://off.avature.net/careers",
+    });
+    insert("tb", {
+      atsType: "talentbrew",
+      careerUrl: "https://jobs.example.com/",
+    });
+
+    await watchlistRepo.syncWatchlistSettings();
+
+    expect(JSON.parse(settingsStore.get("avatureWatchlist") ?? "null")).toEqual(
+      [
+        {
+          companyName: "Company bnc",
+          careerUrl: "https://emplois.bnc.ca/en_CA/careers",
+        },
+      ],
+    );
+    expect(
+      JSON.parse(settingsStore.get("talentbrewWatchlist") ?? "null"),
+    ).toEqual([
+      { companyName: "Company tb", careerUrl: "https://jobs.example.com/" },
+    ]);
+  });
+
+  it("clears the Avature and TalentBrew lists when no entry is enabled", async () => {
+    settingsStore.set("avatureWatchlist", "[]");
+    settingsStore.set("talentbrewWatchlist", "[]");
+    insert("g", { atsType: "greenhouse" });
+
+    await watchlistRepo.syncWatchlistSettings();
+
+    expect(settingsStore.get("avatureWatchlist")).toBeNull();
+    expect(settingsStore.get("talentbrewWatchlist")).toBeNull();
   });
 });

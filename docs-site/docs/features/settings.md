@@ -18,7 +18,7 @@ It lets you configure:
 - Display and writing-style defaults
 - Editable prompt templates for core AI workflows
 - Service credentials and basic auth
-- Reactive Resume project selection
+- LaTeX resumes used for PDF generation
 - Tracer Links readiness verification
 - Backup and scoring rules
 - Data-clearing actions in the Danger Zone
@@ -65,7 +65,7 @@ Settings gives you runtime overrides for the key parts of discovery, scoring, ta
 
 - Pipeline status webhook: called on run completion/failure
 - Job completion webhook: called when a job is marked applied
-- Optional webhook secret (sent as bearer token)
+- Optional webhook secret (sent as bearer token on outgoing webhooks). The same secret is required to call the inbound trigger `POST /api/webhook/trigger`; without it, that endpoint returns `503`. See [Self-Hosting](/docs/next/getting-started/self-hosting#webhook-trigger).
 
 ### Display Settings
 
@@ -136,24 +136,12 @@ Defaults and constraints:
   - resetting restores the shared default templates
 - Existing writing-style, language, and scoring-instructions settings still matter because the default templates consume those values through placeholders
 
-### Reactive Resume
+### Resumes
 
-![Reactive Resume settings section](/img/features/settings-reactive-resume-section.png)
-
-- Configure a shared RxResume URL for cloud or self-hosted deployments
-- Configure v4 email/password or v5 API key in the same section
-- Choose the PDF renderer:
-  - RxResume export
-  - Local LaTeX renderer
-- JobOps uses the selected RxResume resume as the source of truth in both modes
-- Invalid Reactive Resume credentials or other `4xx` config failures block the save and stay visible as an inline error
-- Temporary Reactive Resume downtime shows an inline warning, but the save still succeeds
-- Select a template/base resume
-- Configure project selection behavior:
-  - Max projects
-  - Must-include projects
-  - AI-selectable projects
-- JobOps briefly caches successful Reactive Resume resume data to reduce repeated API calls across settings, profile, and PDF flows
+- Upload LaTeX resume folders (or a `.zip`) used for PDF generation
+- Each upload is compiled once so you can preview the result and see compile errors
+- JobOps picks the best-matching uploaded resume per job when generating a PDF
+- See [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs) for limits and the tailoring flow
 
 ### Tracer Links
 
@@ -171,10 +159,8 @@ Readiness requires:
 ### Environment & Accounts
 
 - Configure service accounts:
-  - RxResume email/password
-  - UKVisaJobs email/password
   - Adzuna app ID/app key
-  - Optional basic authentication for write operations
+  - Optional basic authentication. When enabled, it protects all `/api/*` routes (except a few public read-only routes and the webhook trigger) and generated PDFs under `/pdfs/`
 
 ### Backup
 
@@ -272,21 +258,11 @@ curl -X POST "http://localhost:3001/api/backups"
 - JobOps intentionally preserves exact headline and job-title wording for ATS safety, even when other tailored sections are generated in another language.
 - If you need a different headline or target title, change the source resume/profile text first and then re-run tailoring.
 
-### RxResume controls are disabled
+### PDF generation fails or uses the wrong resume
 
-- JobOps resolves the RxResume URL in this order: the value saved in **Settings → Reactive Resume**, then the `RXRESUME_URL` environment variable (if set), and finally the public cloud default.
-- Open **Settings → Reactive Resume** and configure the shared RxResume URL if you use a self-hosted instance.
-- If you leave the URL blank, JobOps will fall back to `RXRESUME_URL` when it is configured; otherwise it uses the public cloud default.
-- Invalid credentials block the save and remain visible inline until you edit the selected mode's credentials or URL.
-- Temporary instance downtime shows a warning inline, but does not block unrelated settings updates.
-- Then refresh available resumes from the Reactive Resume section.
-
-### RxResume projects look empty in the RxResume UI
-
-- Root cause: your resume on [rxresu.me](https://rxresu.me) has an empty **Projects** section.
-- Fix in RxResume first: add project entries to the base resume you selected in Settings.
-- Then return to JobOps, refresh/select the same base resume in **Reactive Resume**, and regenerate the PDF.
-- JobOps preserves current visibility state, but it cannot create missing project content if the source resume has no projects.
+- Make sure at least one resume is uploaded in **Settings → Resumes** and its preview compiles.
+- Check `GET /api/jobs/<jobId>/resume-matches` to see how each uploaded resume scores against the job.
+- See [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs) for `tectonic` setup.
 
 ### Webhook calls fail
 
@@ -301,7 +277,7 @@ curl -X POST "http://localhost:3001/api/backups"
 
 ## Related pages
 
-- [Reactive Resume](/docs/next/features/reactive-resume)
+- [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs)
 - [Database Backups](/docs/next/getting-started/database-backups)
 - [Overview](/docs/next/features/overview)
 - [Orchestrator](/docs/next/features/orchestrator)

@@ -314,6 +314,8 @@ export const watchlistEntries = sqliteTable(
         "ashby",
         "phenom",
         "successfactors",
+        "avature",
+        "talentbrew",
         "custom",
         "unknown",
       ],

@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "@infra/logger";
 import { sanitizeUnknown } from "@infra/sanitize";
-import type {
-  AtsType,
-  WatchlistCreateInput,
-  WatchlistEntry,
-  WatchlistUpdateInput,
+import {
+  type AtsType,
+  WATCHLIST_SCRAPER_ATS_TYPES,
+  type WatchlistCreateInput,
+  type WatchlistEntry,
+  type WatchlistUpdateInput,
 } from "@shared/types";
-import { and, eq, isNull, lte, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { db, schema } from "../db/index";
 import {
   isIcimsBoardUrl,
@@ -70,7 +71,9 @@ export async function getEnabledEntriesByAtsType(
 }
 
 // Enabled entries whose next scrape is unset or no later than nowIso. ISO
-// strings in the same format compare correctly as text.
+// strings in the same format compare correctly as text. Only platforms the
+// watchlist scraper can read are returned; the rest (Phenom, SuccessFactors,
+// Avature, TalentBrew, unknown) are read by the pipeline run instead.
 export async function listDueWatchlistEntries(
   nowIso: string,
 ): Promise<WatchlistEntry[]> {
@@ -80,6 +83,9 @@ export async function listDueWatchlistEntries(
     .where(
       and(
         eq(schema.watchlistEntries.enabled, true),
+        inArray(schema.watchlistEntries.atsType, [
+          ...WATCHLIST_SCRAPER_ATS_TYPES,
+        ]),
         or(
           isNull(schema.watchlistEntries.nextScrapeAt),
           lte(schema.watchlistEntries.nextScrapeAt, nowIso),
@@ -207,12 +213,14 @@ export async function syncWatchlistSettings(): Promise<void> {
   const icims = enabled
     .filter((e) => e.atsType === "icims" && isIcimsBoardUrl(e.careerUrl))
     .map((e) => ({ companyName: e.companyName, careerUrl: e.careerUrl }));
-  const phenom = enabled
-    .filter((e) => e.atsType === "phenom")
-    .map((e) => ({ companyName: e.companyName, careerUrl: e.careerUrl }));
-  const successfactors = enabled
-    .filter((e) => e.atsType === "successfactors")
-    .map((e) => ({ companyName: e.companyName, careerUrl: e.careerUrl }));
+  const entriesOf = (atsType: AtsType) =>
+    enabled
+      .filter((e) => e.atsType === atsType)
+      .map((e) => ({ companyName: e.companyName, careerUrl: e.careerUrl }));
+  const phenom = entriesOf("phenom");
+  const successfactors = entriesOf("successfactors");
+  const avature = entriesOf("avature");
+  const talentbrew = entriesOf("talentbrew");
   const atsTargets = toAtsTargets(enabled);
 
   await settingsRepo.setSetting(
@@ -230,6 +238,14 @@ export async function syncWatchlistSettings(): Promise<void> {
   await settingsRepo.setSetting(
     "phenomWatchlist",
     phenom.length > 0 ? JSON.stringify(phenom) : null,
+  );
+  await settingsRepo.setSetting(
+    "avatureWatchlist",
+    avature.length > 0 ? JSON.stringify(avature) : null,
+  );
+  await settingsRepo.setSetting(
+    "talentbrewWatchlist",
+    talentbrew.length > 0 ? JSON.stringify(talentbrew) : null,
   );
   await settingsRepo.setSetting(
     "atsTargets",

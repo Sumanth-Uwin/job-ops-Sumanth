@@ -238,8 +238,10 @@ export interface BackupInfo {
 
 // --- Watchlist (ATS career page monitoring) ---
 
-// Every platform a company can be tracked on. Workday and iCIMS are scraped
-// from the watchlist; the board platforms and "custom" are read by the pipeline.
+// Every platform a company can be tracked on. Platforms in
+// WATCHLIST_SCRAPER_ATS_TYPES are scraped per entry by the watchlist scraper;
+// Phenom, SuccessFactors, Avature and TalentBrew are read by the pipeline run
+// from the per-platform watchlist settings.
 export const ATS_TYPES = [
   "workday",
   "icims",
@@ -248,10 +250,33 @@ export const ATS_TYPES = [
   "ashby",
   "phenom",
   "successfactors",
+  "avature",
+  "talentbrew",
   "custom",
   "unknown",
 ] as const;
 export type AtsType = (typeof ATS_TYPES)[number];
+
+// Platforms the watchlist scraper (orchestrator watchlist-scraper.ts
+// `scrapersByType`) has a direct scraper for. Keep the two lists in sync: an
+// entry of any other type is never picked up by the scheduled or "scrape all"
+// watchlist runs.
+export const WATCHLIST_SCRAPER_ATS_TYPES = [
+  "workday",
+  "icims",
+  "greenhouse",
+  "lever",
+  "ashby",
+  "custom",
+] as const satisfies readonly AtsType[];
+export type WatchlistScraperAtsType =
+  (typeof WATCHLIST_SCRAPER_ATS_TYPES)[number];
+
+export function isWatchlistScraperAtsType(
+  atsType: string,
+): atsType is WatchlistScraperAtsType {
+  return (WATCHLIST_SCRAPER_ATS_TYPES as readonly string[]).includes(atsType);
+}
 
 export interface WatchlistEntry {
   id: string;

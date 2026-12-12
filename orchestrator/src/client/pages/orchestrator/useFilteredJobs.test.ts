@@ -2,7 +2,8 @@ import { createJob } from "@shared/testing/factories";
 import type { Job } from "@shared/types";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { useFilteredJobs } from "./useFilteredJobs";
+import { tabs } from "./constants";
+import { TAB_FEED_STATUSES, useFilteredJobs } from "./useFilteredJobs";
 
 const baseJob = createJob({
   id: "job-1",
@@ -32,8 +33,6 @@ describe("useFilteredJobs", () => {
         jobs,
         "all",
         "all",
-        "all",
-        { mode: "at_least", min: null, max: null },
         {
           key: "score",
           direction: "desc",
@@ -59,8 +58,6 @@ describe("useFilteredJobs", () => {
         jobs,
         "ready",
         "all",
-        "all",
-        { mode: "at_least", min: null, max: null },
         {
           key: "score",
           direction: "desc",
@@ -74,57 +71,27 @@ describe("useFilteredJobs", () => {
     expect(result.current).toHaveLength(2);
   });
 
-  it("filters by sponsor status categories", () => {
+  it("drops rows outside the tab and from other sources", () => {
     const jobs: Job[] = [
-      { ...baseJob, id: "confirmed", sponsorMatchScore: 99 },
-      { ...baseJob, id: "potential", sponsorMatchScore: 82 },
-      { ...baseJob, id: "not-found", sponsorMatchScore: 45 },
-      { ...baseJob, id: "unknown", sponsorMatchScore: null },
+      { ...baseJob, id: "keep", status: "discovered" },
+      { ...baseJob, id: "wrong-status", status: "applied" },
+      {
+        ...baseJob,
+        id: "wrong-source",
+        status: "discovered",
+        source: "indeed",
+      },
+      { ...baseJob, id: "closed", status: "discovered", closedAt: 1741996800 },
     ];
 
     const { result } = renderHook(() =>
-      useFilteredJobs(
-        jobs,
-        "all",
-        "all",
-        "confirmed",
-        { mode: "at_least", min: null, max: null },
-        {
-          key: "score",
-          direction: "desc",
-        },
-      ),
+      useFilteredJobs(jobs, "discovered", "linkedin", {
+        key: "score",
+        direction: "desc",
+      }),
     );
 
-    expect(result.current.map((job) => job.id)).toEqual(["confirmed"]);
-  });
-
-  it("filters by salary range using structured and text salary fields", () => {
-    const jobs: Job[] = [
-      { ...baseJob, id: "structured", salaryMinAmount: 70000 },
-      { ...baseJob, id: "k-format", salary: "GBP 65k" },
-      { ...baseJob, id: "below", salary: "GBP 55k" },
-      { ...baseJob, id: "none", salary: null },
-    ];
-
-    const { result } = renderHook(() =>
-      useFilteredJobs(
-        jobs,
-        "all",
-        "all",
-        "all",
-        { mode: "between", min: 60000, max: 80000 },
-        {
-          key: "score",
-          direction: "desc",
-        },
-      ),
-    );
-
-    expect(result.current.map((job) => job.id)).toEqual(
-      expect.arrayContaining(["structured", "k-format"]),
-    );
-    expect(result.current).toHaveLength(2);
+    expect(result.current.map((job) => job.id)).toEqual(["keep"]);
   });
 
   it("sorts by salary with highest first and missing salaries last", () => {
@@ -140,8 +107,6 @@ describe("useFilteredJobs", () => {
         jobs,
         "all",
         "all",
-        "all",
-        { mode: "at_least", min: null, max: null },
         {
           key: "salary",
           direction: "desc",
@@ -154,6 +119,16 @@ describe("useFilteredJobs", () => {
       "mid",
       "low",
       "none",
+    ]);
+  });
+
+  it("fetches exactly the statuses each tab shows (ready includes processing)", () => {
+    for (const tab of tabs) {
+      expect(TAB_FEED_STATUSES[tab.id]).toEqual(tab.statuses);
+    }
+    expect(tabs.find((tab) => tab.id === "ready")?.statuses).toEqual([
+      "ready",
+      "processing",
     ]);
   });
 });

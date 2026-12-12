@@ -1,8 +1,15 @@
 import { createJob } from "@shared/testing/factories.js";
 import type { Job } from "@shared/types.js";
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { JobCommandBar } from "./JobCommandBar";
+import { getCommandBarSearchTerm } from "./useCommandBarSearch";
 
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
 
@@ -484,5 +491,129 @@ describe("JobCommandBar", () => {
         screen.queryByText("Processing-only keyword"),
       ).not.toBeInTheDocument();
     }
+  });
+
+  describe("server-side search", () => {
+    const placeholder = "Search jobs by job title or company name...";
+
+    it("finds jobs that are not on the loaded page and routes to their tab", async () => {
+      const onSelectJob = vi.fn();
+      const searchJobs = vi.fn().mockResolvedValue([
+        createJob({
+          id: "remote-job",
+          title: "Staff Engineer",
+          employer: "Initech",
+          status: "skipped",
+        }),
+      ]);
+      render(
+        <JobCommandBar
+          jobs={[createJob({ id: "local-job", title: "Backend Engineer" })]}
+          onSelectJob={onSelectJob}
+          searchJobs={searchJobs}
+        />,
+      );
+
+      openWithKeyboard();
+      fireEvent.change(screen.getByPlaceholderText(placeholder), {
+        target: { value: "Initech" },
+      });
+
+      await waitFor(() =>
+        expect(searchJobs).toHaveBeenCalledWith({
+          query: "Initech",
+          lock: null,
+        }),
+      );
+      expect(searchJobs).toHaveBeenCalledTimes(1);
+      fireEvent.click(await screen.findByText("Staff Engineer"));
+      expect(onSelectJob).toHaveBeenCalledWith("all", "remote-job");
+    });
+
+    it("debounces typing into a single request", async () => {
+      vi.useFakeTimers();
+      try {
+        const searchJobs = vi.fn().mockResolvedValue([]);
+        render(
+          <JobCommandBar
+            jobs={[]}
+            onSelectJob={vi.fn()}
+            searchJobs={searchJobs}
+          />,
+        );
+        openWithKeyboard();
+        const input = screen.getByPlaceholderText(placeholder);
+        for (const value of ["gl", "glo", "glob", "globex"]) {
+          fireEvent.change(input, { target: { value } });
+          act(() => {
+            vi.advanceTimersByTime(50);
+          });
+        }
+        await act(async () => {
+          vi.advanceTimersByTime(500);
+        });
+        expect(searchJobs).toHaveBeenCalledTimes(1);
+        expect(searchJobs).toHaveBeenCalledWith({
+          query: "globex",
+          lock: null,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("searches the locked status even with an empty query", async () => {
+      const searchJobs = vi.fn().mockResolvedValue([
+        createJob({ id: "exp-1", title: "Expired Role", status: "expired" }),
+      ]);
+      render(
+        <JobCommandBar
+          jobs={[]}
+          onSelectJob={vi.fn()}
+          searchJobs={searchJobs}
+        />,
+      );
+      openWithKeyboard();
+      const input = screen.getByPlaceholderText(placeholder);
+      fireEvent.change(input, { target: { value: "@exp" } });
+      fireEvent.keyDown(input, { key: "Tab" });
+
+      await waitFor(() =>
+        expect(searchJobs).toHaveBeenCalledWith({ query: "", lock: "expired" }),
+      );
+      expect(await screen.findByText("Expired Role")).toBeInTheDocument();
+    });
+
+    it("keeps local results when the server search fails", async () => {
+      const searchJobs = vi.fn().mockRejectedValue(new Error("offline"));
+      render(
+        <JobCommandBar
+          jobs={[createJob({ id: "local", title: "Globex Engineer" })]}
+          onSelectJob={vi.fn()}
+          searchJobs={searchJobs}
+        />,
+      );
+      openWithKeyboard();
+      fireEvent.change(screen.getByPlaceholderText(placeholder), {
+        target: { value: "globex" },
+      });
+      await waitFor(() => expect(searchJobs).toHaveBeenCalled());
+      expect(screen.getByText("Globex Engineer")).toBeInTheDocument();
+    });
+  });
+
+  describe("getCommandBarSearchTerm", () => {
+    it("skips short queries and unapplied @ tokens", () => {
+      expect(getCommandBarSearchTerm("", null)).toBeNull();
+      expect(getCommandBarSearchTerm("g", null)).toBeNull();
+      expect(getCommandBarSearchTerm("@disc", null)).toBeNull();
+      expect(getCommandBarSearchTerm("  globex ", null)).toBe("globex");
+    });
+
+    it("searches a lock with an empty or long-enough query", () => {
+      expect(getCommandBarSearchTerm("", "ready")).toBe("");
+      expect(getCommandBarSearchTerm("g", "ready")).toBeNull();
+      expect(getCommandBarSearchTerm("go", "ready")).toBe("go");
+    });
   });
 });

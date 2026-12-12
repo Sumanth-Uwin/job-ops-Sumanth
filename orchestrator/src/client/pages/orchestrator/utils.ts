@@ -1,10 +1,11 @@
-import type {
-  AppSettings,
-  JobListItem,
-  JobSource,
-  JobStatus,
+import {
+  type AppSettings,
+  type JobListItem,
+  type JobSource,
+  type JobStatus,
+  parseJobSalaryBounds,
 } from "@shared/types";
-import type { FilterTab, JobSort } from "./constants";
+import type { FilterTab, JobSort, SalaryFilter } from "./constants";
 import {
   DEFAULT_PIPELINE_SOURCES,
   orderedFilterSources,
@@ -24,45 +25,10 @@ const compareNumber = (a: number, b: number) => a - b;
 export const clampNumber = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(max, value));
 
+/** Effective salary range; same parser the server feed filter uses. */
 export const parseSalaryBounds = (
   job: JobListItem,
-): { min: number; max: number } | null => {
-  if (
-    typeof job.salaryMinAmount === "number" &&
-    Number.isFinite(job.salaryMinAmount)
-  ) {
-    if (
-      typeof job.salaryMaxAmount === "number" &&
-      Number.isFinite(job.salaryMaxAmount)
-    ) {
-      return { min: job.salaryMinAmount, max: job.salaryMaxAmount };
-    }
-    return { min: job.salaryMinAmount, max: job.salaryMinAmount };
-  }
-  if (
-    typeof job.salaryMaxAmount === "number" &&
-    Number.isFinite(job.salaryMaxAmount)
-  ) {
-    return { min: job.salaryMaxAmount, max: job.salaryMaxAmount };
-  }
-  if (!job.salary) return null;
-
-  const normalized = job.salary.toLowerCase().replace(/,/g, "");
-  const values: number[] = [];
-
-  const kPattern = /(\d+(?:\.\d+)?)\s*k\b/g;
-  for (const match of normalized.matchAll(kPattern)) {
-    values.push(Math.round(Number.parseFloat(match[1]) * 1000));
-  }
-
-  const plainPattern = /(\d{4,6}(?:\.\d+)?)/g;
-  for (const match of normalized.matchAll(plainPattern)) {
-    values.push(Math.round(Number.parseFloat(match[1])));
-  }
-
-  if (values.length === 0) return null;
-  return { min: Math.min(...values), max: Math.max(...values) };
-};
+): { min: number; max: number } | null => parseJobSalaryBounds(job);
 
 export const compareJobs = (a: JobListItem, b: JobListItem, sort: JobSort) => {
   let value = 0;
@@ -225,4 +191,24 @@ export const getEnabledSources = (
   }
 
   return enabled.length > 0 ? enabled : [...DEFAULT_PIPELINE_SOURCES];
+};
+
+const positiveOrUndefined = (value: number | null) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+
+/**
+ * Server feed salary bounds for the salary filter. Only the bound(s) the
+ * selected mode uses are sent, so a stale min/max from another mode does not
+ * leak into the query. Non-positive values mean "no bound".
+ */
+export const salaryFilterToFeedBounds = (
+  filter: SalaryFilter,
+): { salaryMin?: number; salaryMax?: number } => {
+  const min = positiveOrUndefined(filter.min);
+  const max = positiveOrUndefined(filter.max);
+  if (filter.mode === "at_least") return { salaryMin: min };
+  if (filter.mode === "at_most") return { salaryMax: max };
+  return { salaryMin: min, salaryMax: max };
 };

@@ -285,7 +285,9 @@ vi.mock("./orchestrator/OrchestratorFilters", () => ({
 }));
 
 vi.mock("./orchestrator/JobDetailPanel", () => ({
-  JobDetailPanel: () => <div data-testid="detail-panel" />,
+  JobDetailPanel: ({ selectedJob }: { selectedJob: Job | null }) => (
+    <div data-testid="detail-panel">{selectedJob?.id ?? "none"}</div>
+  ),
 }));
 
 vi.mock("./orchestrator/JobListPanel", () => ({
@@ -1363,5 +1365,54 @@ describe("OrchestratorPage", () => {
       experiencePriorities: ["entry_level", "5_plus_years"],
       includeUnknownExperience: false,
     });
+  });
+
+  it("sends sponsor and mode-relevant salary bounds to the server feed", () => {
+    window.matchMedia = createMatchMedia(
+      true,
+    ) as unknown as typeof window.matchMedia;
+
+    const renderAt = (entry: string) =>
+      render(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/jobs/:tab" element={<OrchestratorPage />} />
+            <Route path="/jobs/:tab/:jobId" element={<OrchestratorPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+    const { unmount } = renderAt(
+      "/jobs/ready?sponsor=confirmed&salaryMode=between&salaryMin=60000&salaryMax=90000",
+    );
+    expect(lastFeedFilters).toMatchObject({
+      sponsor: "confirmed",
+      salaryMin: 60000,
+      salaryMax: 90000,
+    });
+    unmount();
+
+    renderAt("/jobs/ready?salaryMode=at_least&salaryMin=70000&salaryMax=90000");
+    expect(lastFeedFilters?.sponsor).toBeUndefined();
+    expect(lastFeedFilters?.salaryMin).toBe(70000);
+    expect(lastFeedFilters?.salaryMax).toBeUndefined();
+  });
+
+  it("shows a selected processing job in the Ready tab detail panel", () => {
+    window.matchMedia = createMatchMedia(
+      true,
+    ) as unknown as typeof window.matchMedia;
+    mockSelectedJob = processingJob;
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/ready/job-3"]}>
+        <Routes>
+          <Route path="/jobs/:tab" element={<OrchestratorPage />} />
+          <Route path="/jobs/:tab/:jobId" element={<OrchestratorPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByTestId("detail-panel")).toHaveTextContent("job-3");
   });
 });

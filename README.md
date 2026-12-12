@@ -13,7 +13,7 @@
 
 Stop applying blind.
 
-Scrapes major job boards (LinkedIn, Indeed, Glassdoor & more), AI-scores suitability, tailors resumes (RxResume), and tracks application emails automatically.
+Scrapes major job boards (LinkedIn, Indeed, Glassdoor & more), AI-scores suitability, tailors LaTeX resumes, and tracks application emails automatically.
 
 You still apply to every job yourself. JobOps just finds jobs, makes sure you're applying to the right ones with a tailored CV, and not losing track of where you're at.
 
@@ -68,11 +68,15 @@ docker compose up -d
 
 ```
 
+The container runs as the non-root `node` user and is published on `127.0.0.1:3005` only. To reach it from other machines, put a reverse proxy in front and set `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` (this also protects generated PDFs under `/pdfs/`). The inbound pipeline webhook (`POST /api/webhook/trigger`) is disabled unless `WEBHOOK_SECRET` is set. See the [Self-Hosting Guide](https://jobops.dakheera47.com/docs/getting-started/self-hosting) for all environment variables.
+
+**Upgrading from an older image?** Older images ran as root. Fix ownership of the data directory once before starting the new image: `sudo chown -R 1000:1000 ./data`.
+
 ## Why JobOps?
 
-* **Universal Scraping**: Supports **LinkedIn, Indeed, Glassdoor, Adzuna, Hiring Cafe, startup.jobs, Working Nomads, Gradcracker, UK Visa Jobs**.
+* **Universal Scraping**: Supports **LinkedIn, Indeed, Glassdoor, Adzuna, Hiring Cafe, startup.jobs, Working Nomads**, plus company career sites on **Workday, iCIMS, Greenhouse, Lever, Ashby, Phenom, SAP SuccessFactors, Avature, TalentBrew**.
 * **AI Scoring**: Ranks jobs by fit against *your* profile using your preferred LLM (OpenAI, OpenRouter, `openai-compatible` endpoints such as LM Studio/Ollama, Gemini).
-* **Auto-Tailoring**: Generates custom resumes (PDFs) for every application using RxResume v4.
+* **Auto-Tailoring**: Generates custom resume PDFs for every application from your own LaTeX resumes, compiled locally with `tectonic`.
 * **Email Tracking**: Connect Gmail to auto-detect interviews, offers, and rejections.
 * **Self-Hosted**: Your data stays with you. SQLite database. No SaaS fees.
 
@@ -81,7 +85,7 @@ docker compose up -d
 1. **Search**: Scrapes job boards for roles matching your criteria.
 2. **Score**: AI ranks jobs (0-100) based on your resume/profile.
 3. **Tailor**: Generates a custom resume summary & keyword optimization for top matches.
-4. **Export**: Uses [RxResume v4](https://v4.rxresu.me) to create tailored PDFs.
+4. **Export**: Compiles tailored PDFs locally from your LaTeX resumes with `tectonic`.
 5. **Track**: "Smart Router" AI watches your inbox for recruiter replies.
 
 ## Supported Extractors
@@ -95,8 +99,11 @@ docker compose up -d
 | **Hiring Cafe** | Global / General |
 | **startup.jobs** | Startup-focused remote roles |
 | **Working Nomads** | Remote-only curated jobs |
-| **Gradcracker** | STEM / Grads (UK) |
-| **UK Visa Jobs** | Sponsorship (UK) |
+| **Workday / iCIMS** | Company career sites from your watchlist |
+| **Greenhouse / Lever / Ashby** | Company job boards from your watchlist |
+| **Phenom / SAP SuccessFactors / Avature / TalentBrew** | Company career sites from your watchlist |
+| **Bank of America** | Bank of America careers site |
+| **Company careers (Firecrawl)** | Careers pages with no known ATS (needs a Firecrawl API key) |
 
 *(More extractors can be added via TypeScript - see [extractors documentation](https://jobops.dakheera47.com/docs/extractors/overview))*
 

@@ -21,6 +21,8 @@ docker compose up -d
 
 This pulls the pre-built image from GHCR and starts the API, UI, and scrapers in one container.
 
+The container runs as the non-root `node` user (UID 1000), and Compose publishes the app on `127.0.0.1:3005` only, so it is reachable from the host machine but not from the rest of your network. See [Network exposure and security](#network-exposure-and-security) to expose it safely.
+
 To build locally instead:
 
 ```bash
@@ -36,8 +38,9 @@ Open:
 The onboarding wizard helps you validate and save:
 
 1. **LLM Provider**: OpenRouter by default (or OpenAI/Gemini/local URL).
-2. **PDF Export**: RxResume credentials, plus your preferred PDF renderer in Settings.
-3. **Template Resume**: Choose a base resume from your RxResume account.
+2. **LaTeX Profile**: Parse your LaTeX resume and review the extracted sections.
+
+Then upload the LaTeX resumes used for PDF generation in **Settings → Resumes**. See [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs).
 
 Settings are saved to the local database.
 
@@ -111,6 +114,66 @@ Behavior in demo mode:
 - Blocked: settings writes, DB clear, backups
 - Auto-reset: every 6 hours
 
+## Network exposure and security
+
+By default JobOps is only reachable from the machine it runs on:
+
+- Outside Docker, the server listens on `HOST`, which defaults to `127.0.0.1`.
+- The Docker image sets `HOST=0.0.0.0` so the published port works, and `docker-compose.yml` publishes it as `127.0.0.1:3005:3001`.
+
+To reach JobOps from other machines, put a reverse proxy in front of it (recommended), or change the port binding in `docker-compose.yml`. If the server listens on a non-loopback interface without Basic Auth, it logs a security warning at startup.
+
+When you expose it, enable Basic Auth by setting both `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD`. With Basic Auth enabled:
+
+- all `/api/*` routes require credentials, except a few public read-only routes
+- generated PDFs under `/pdfs/` require credentials, because they contain your personal data
+- `POST /api/webhook/trigger` does not use Basic Auth; it uses its own `WEBHOOK_SECRET` (see below)
+
+### Webhook trigger
+
+`POST /api/webhook/trigger` starts a pipeline run (for example from n8n). It is disabled unless `WEBHOOK_SECRET` is set:
+
+- without `WEBHOOK_SECRET`, it returns `503`
+- with it, send `Authorization: Bearer <WEBHOOK_SECRET>`; a missing or wrong token returns `401`
+
+```bash
+curl -X POST "http://localhost:3005/api/webhook/trigger"   -H "Authorization: Bearer $WEBHOOK_SECRET"
+```
+
+When set, the same secret is also sent as a bearer token on outgoing pipeline and job-completed webhooks.
+
+### CORS
+
+Browser requests from another origin are allowed only from:
+
+- the same origin as the app (including `X-Forwarded-Host` behind a proxy)
+- `localhost`, `127.0.0.1`, or `[::1]` on ports `3000`, `3001`, `3005`, `4173`, `5173`, or the configured `PORT`
+- the JobOps Chrome extension
+- origins listed in `CORS_ORIGINS`, a comma-separated list such as `https://jobs.example.com,https://admin.example.com`
+
+Write requests (`POST`, `PATCH`, `DELETE`, and so on) from any other origin are rejected with `403`.
+
+## Environment variables reference
+
+None of these are required to boot. Set them in `.env` next to `docker-compose.yml` (Compose loads it if present).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3001` | Port the server listens on inside the container or process. |
+| `HOST` | `127.0.0.1` (Docker image: `0.0.0.0`) | Interface the server binds to. |
+| `BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD` | unset | Enable Basic Auth when both are set. Also protects `/pdfs/`. |
+| `WEBHOOK_SECRET` | unset | Required for `POST /api/webhook/trigger` (returns `503` without it). Sent as a bearer token on outgoing webhooks. |
+| `CORS_ORIGINS` | unset | Extra allowed cross-origin origins, comma-separated. |
+| `TECTONIC_PATH` | `tectonic` on `PATH` | Path to the `tectonic` executable for local runs. Preferred over the legacy `TECTONIC_BIN`, which is still read when `TECTONIC_PATH` is unset. |
+| `COVER_LETTER_TEMPLATE_ZIP` | `<data dir>/cover-letter-template.zip` | Zip containing `main.tex` used for cover letter PDFs. |
+| `PIPELINE_EXTRACTOR_TIMEOUT_MINUTES` | `20` | Time limit for each extractor during a pipeline run. Positive number; fractions are allowed. Invalid values use the default. |
+| `JOBOPS_PUBLIC_BASE_URL` | unset | Public URL used for tracer links in background runs. |
+| `DEMO_MODE` | `false` | Run as a public sandbox (see below). |
+| `GMAIL_OAUTH_CLIENT_ID`, `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REDIRECT_URI` | unset | Gmail tracking inbox (see above). |
+| `Firecrawl_API`, `FIRECRAWL_RUN_BUDGET_USD` | unset | Firecrawl API key and per-run spend cap for the company careers extractor. |
+
+Extractor-specific variables are listed on each [extractor page](/docs/next/extractors/overview).
+
 ## Updating
 
 ```bash
@@ -119,26 +182,21 @@ docker compose pull
 docker compose up -d
 ```
 
-## Self-hosted Reactive Resume
+### Upgrading from a root-container release
 
-If you self-host Reactive Resume, set:
+Older images ran as `root`, so files in `./data` may be owned by root. The container now runs as `node` (UID 1000) and needs to write to `./data`. Before starting the new image, fix ownership once:
 
-- `RXRESUME_URL=http://rxresume.local.net`
-- `RXRESUME_MODE=auto` (recommended) or `v5`/`v4` to force a specific API version
-- `RXRESUME_API_KEY=...` (or configure `rxresumeApiKey` in JobOps Settings)
+```bash
+sudo chown -R 1000:1000 ./data
+```
 
-`auto` mode is the default and prefers v5 when an API key is configured, then falls back to v4 credentials.
+If you skip this, the app can fail to write the database, backups, or generated PDFs.
 
 ## Local LaTeX PDF rendering
 
-JobOps supports 2 PDF renderers:
-
-- `rxresume`: export the final PDF through RxResume
-- `latex`: render locally from tailored resume data using LaTeX and `tectonic`
-
-When using the LaTeX renderer:
+JobOps renders PDFs locally from your uploaded LaTeX resumes using `tectonic`.
 
 - The Docker image installs `tectonic` for you.
-- For non-Docker local runs, install `tectonic` yourself and optionally set `TECTONIC_BIN` if it is not on your `PATH`.
+- For non-Docker local runs, install `tectonic` yourself and set `TECTONIC_PATH` if it is not on your `PATH`.
 
-RxResume remains the source of truth for base resume data, project visibility, and tailoring inputs in both modes.
+See [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs) for uploading resumes and the optional cover letter template.

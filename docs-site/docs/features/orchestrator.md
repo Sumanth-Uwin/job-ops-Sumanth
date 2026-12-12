@@ -79,10 +79,12 @@ Open the **search links** row in the Ready summary to reveal the generated links
 
 PDF generation uses:
 
-- base resume selected from RxResume
+- the best-matching LaTeX resume uploaded in **Settings → Resumes**
 - job description
-- tailored summary/headline/skills/projects
-- the configured PDF renderer (`rxresume` export or local LaTeX via `tectonic`)
+- tailored headline, skills, and experience
+- local LaTeX compilation via `tectonic`
+
+See [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs) for details.
 
 Common paths:
 
@@ -92,6 +94,8 @@ Common paths:
 ### Regenerating PDFs after edits (copy-pasteable examples)
 
 If JD or tailoring changes, regenerate PDF to keep output in sync.
+
+`pdfPath` and `coverLetterPath` are set by the server only. `PATCH /api/jobs/:id` no longer accepts them, and they are ignored if sent. To change a PDF, regenerate it.
 
 ```bash
 curl -X PATCH "http://localhost:3001/api/jobs/<jobId>" \
@@ -109,6 +113,43 @@ curl -X PATCH "http://localhost:3001/api/jobs/<jobId>" \
 curl -X POST "http://localhost:3001/api/jobs/<jobId>/summarize?force=true"
 curl -X POST "http://localhost:3001/api/jobs/<jobId>/generate-pdf"
 ```
+
+### Listing jobs (`GET /api/jobs`)
+
+All API responses use the envelope `{ "ok": true, "data": { ... }, "meta": { "requestId": "..." } }`.
+
+Results are only paginated when you pass `page` or `pageSize`. Without either, every matching job is returned in one response (with `page: 1` and `pageSize` equal to the number of rows).
+
+| Query param | Values | Notes |
+| --- | --- | --- |
+| `status` | comma-separated job states, for example `ready,applied` | Filter by state. |
+| `view` | `list` (default) or `full` | `list` returns lighter list items. |
+| `page` | integer, 1 or more | Turns on pagination. |
+| `pageSize` | integer, 1 to 200 | Turns on pagination. Defaults to 50 when only `page` is given. |
+| `open` | `true` or `false` | `true` excludes closed jobs, as the feed tabs do. |
+| `sort` | `datePosted`, `discoveredAt`, `score`, `salary`, `title`, `employer` | Sort key. |
+| `sortDir` | `asc` or `desc` | Defaults to `asc` for `title` and `employer`, `desc` for the others. |
+| `search`, `sources`, `location`, `remoteType`, `salaryMin`, `salaryMax`, `datePosted`, `savedSearchId`, `experiencePriority`, `includeUnknownExperience` | | Feed filters. `sources` and `experiencePriority` are comma-separated. |
+
+The response `data` contains `jobs`, `total`, `filtered`, `page`, `pageSize`, `byStatus` (counts per state), `openByStatus` (counts of jobs that are not closed, per state, honoring the non-status filters), and `revision`.
+
+`openByStatus` is omitted on the plain `view=full` request with no filters, pagination, `open`, or `sort`.
+
+```bash
+# First page of open ready jobs, highest score first
+curl "http://localhost:3001/api/jobs?status=ready&open=true&sort=score&sortDir=desc&page=1&pageSize=25"
+```
+
+### Pipeline runs and Score all are mutually exclusive
+
+A pipeline run and **Score all** both write job scores, so only one can run at a time:
+
+- `POST /api/pipeline/run` returns `409` while Score all is running.
+- `POST /api/jobs/score-all` returns `409` while a pipeline run is in progress, or when Score all is already running.
+
+Pipeline runs started another way (for example `POST /api/webhook/trigger`) are refused while Score all is running and are logged as busy.
+
+During a pipeline run, each extractor has a time limit of 20 minutes by default. Set `PIPELINE_EXTRACTOR_TIMEOUT_MINUTES` to change it.
 
 ### External payload and sanitization defaults
 
@@ -137,5 +178,5 @@ curl -X POST "http://localhost:3001/api/jobs/<jobId>/generate-pdf"
 
 - [Pipeline Run](/docs/next/features/pipeline-run)
 - [Ghostwriter](/docs/next/features/ghostwriter)
-- [Reactive Resume](/docs/next/features/reactive-resume)
+- [Resumes and PDF Generation](/docs/next/features/resumes-and-pdfs)
 - [Post-Application Tracking](/docs/next/features/post-application-tracking)
