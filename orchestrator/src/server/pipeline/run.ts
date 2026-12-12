@@ -15,9 +15,12 @@ async function main() {
   console.log(`   Started at: ${new Date().toISOString()}`);
   console.log("=".repeat(60));
 
+  const sourcesEnv = process.env.PIPELINE_SOURCES;
+  const sources = sourcesEnv ? sourcesEnv.split(',').filter(Boolean) as any[] : undefined;
   const result = await runPipeline({
     topN: parseInt(process.env.PIPELINE_TOP_N || "10", 10),
     minSuitabilityScore: parseInt(process.env.PIPELINE_MIN_SCORE || "50", 10),
+    ...(sources && sources.length > 0 ? { sources } : {}),
   });
 
   console.log(`\n${"=".repeat(60)}`);

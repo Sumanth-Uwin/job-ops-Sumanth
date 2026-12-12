@@ -1,6 +1,10 @@
 import { createAppSettings, createJob } from "@shared/testing/factories.js";
 import { describe, expect, it } from "vitest";
-import { getEnabledSources, getJobCounts } from "./utils";
+import {
+  getEnabledSources,
+  getJobCounts,
+  getTabCountsFromStatusCounts,
+} from "./utils";
 
 describe("orchestrator utils", () => {
   it("enables adzuna only when both app id and key are configured", () => {
@@ -39,5 +43,21 @@ describe("orchestrator utils", () => {
       applied: 1,
       all: 4,
     });
+  });
+});
+
+describe("getTabCountsFromStatusCounts", () => {
+  it("maps server open status counts to feed tab badges", () => {
+    expect(
+      getTabCountsFromStatusCounts({
+        discovered: 78,
+        processing: 2,
+        ready: 5,
+        applied: 3,
+        in_progress: 1,
+        skipped: 4,
+        expired: 0,
+      }),
+    ).toEqual({ ready: 7, discovered: 80, applied: 3, all: 93 });
   });
 });

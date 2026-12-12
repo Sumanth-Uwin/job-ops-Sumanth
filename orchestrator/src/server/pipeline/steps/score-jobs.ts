@@ -10,6 +10,74 @@ import type { ScoredJob } from "./types";
 
 const SCORING_CONCURRENCY = 4;
 
+export type JobScoringEnhancementsResult = Awaited<
+  ReturnType<typeof resolveJobScoringEnhancements>
+>;
+
+/** Read the configured auto-skip threshold (null when unset). */
+export async function loadAutoSkipThreshold(): Promise<number | null> {
+  const raw = await settingsRepo.getSetting("autoSkipScoreThreshold");
+  return raw ? parseInt(raw, 10) : null;
+}
+
+/**
+ * Persist a computed score plus its enhancements, auto-skipping the job when
+ * the score is below the configured threshold. Shared with bulk "score all".
+ */
+export async function persistJobScore(args: {
+  job: Job;
+  score: number;
+  reason: string;
+  enhancements: JobScoringEnhancementsResult;
+  autoSkipThreshold: number | null;
+}): Promise<{ autoSkipped: boolean }> {
+  const { job, score, reason, enhancements, autoSkipThreshold } = args;
+  const belowThreshold =
+    job.status !== "applied" &&
+    autoSkipThreshold !== null &&
+    !Number.isNaN(autoSkipThreshold) &&
+    score < autoSkipThreshold;
+
+  // `job` may be a stale snapshot (score-all reads its list up front and
+  // scoring takes a while). Re-read the current status right before writing
+  // so a status the user set meanwhile is never overwritten with "skipped".
+  // Only jobs still in "discovered" are auto-skipped. No awaits on real I/O
+  // happen between this read and the write (better-sqlite3 is synchronous).
+  let shouldAutoSkip = false;
+  if (belowThreshold) {
+    const current = await jobsRepo.getJobById(job.id);
+    shouldAutoSkip = current?.status === "discovered";
+    if (!shouldAutoSkip) {
+      logger.info("Skipped auto-skip; job status changed during scoring", {
+        jobId: job.id,
+        status: current?.status ?? null,
+      });
+    }
+  }
+
+  await jobsRepo.updateJob(job.id, {
+    suitabilityScore: score,
+    suitabilityReason: reason,
+    sponsorMatchScore: enhancements.sponsorMatchScore,
+    sponsorMatchNames: enhancements.sponsorMatchNames,
+    recommendedResumeId: enhancements.recommendedResumeId,
+    recommendedResumeName: enhancements.recommendedResumeName,
+    recommendedResumeScore: enhancements.recommendedResumeScore,
+    resumeMatches: enhancements.resumeMatches,
+    ...(shouldAutoSkip ? { status: "skipped" } : {}),
+  });
+
+  if (shouldAutoSkip) {
+    logger.info("Auto-skipped job due to low score", {
+      jobId: job.id,
+      title: job.title,
+      score,
+      threshold: autoSkipThreshold,
+    });
+  }
+  return { autoSkipped: shouldAutoSkip };
+}
+
 export async function scoreJobsStep(args: {
   profile: Record<string, unknown>;
   experiencePriorities?: import("@shared/types").ExperiencePriority[];
@@ -19,12 +87,7 @@ export async function scoreJobsStep(args: {
   const unprocessedJobs = await jobsRepo.getUnscoredDiscoveredJobs();
 
   // Check if auto-skip threshold is configured
-  const autoSkipThresholdRaw = await settingsRepo.getSetting(
-    "autoSkipScoreThreshold",
-  );
-  const autoSkipThreshold = autoSkipThresholdRaw
-    ? parseInt(autoSkipThresholdRaw, 10)
-    : null;
+  const autoSkipThreshold = await loadAutoSkipThreshold();
 
   updateProgress({
     step: "scoring",
@@ -69,42 +132,14 @@ export async function scoreJobsStep(args: {
       });
       if (args.shouldCancel?.()) return;
 
-      const {
-        sponsorMatchScore,
-        sponsorMatchNames,
-        recommendedResumeId,
-        recommendedResumeName,
-        recommendedResumeScore,
-        resumeMatches,
-      } = await resolveJobScoringEnhancements(job);
-
-      // Check if job should be auto-skipped based on score threshold
-      const shouldAutoSkip =
-        job.status !== "applied" &&
-        autoSkipThreshold !== null &&
-        !Number.isNaN(autoSkipThreshold) &&
-        score < autoSkipThreshold;
-
-      await jobsRepo.updateJob(job.id, {
-        suitabilityScore: score,
-        suitabilityReason: reason,
-        sponsorMatchScore,
-        sponsorMatchNames,
-        recommendedResumeId,
-        recommendedResumeName,
-        recommendedResumeScore,
-        resumeMatches,
-        ...(shouldAutoSkip ? { status: "skipped" } : {}),
+      const enhancements = await resolveJobScoringEnhancements(job);
+      await persistJobScore({
+        job,
+        score,
+        reason,
+        enhancements,
+        autoSkipThreshold,
       });
-
-      if (shouldAutoSkip) {
-        logger.info("Auto-skipped job due to low score", {
-          jobId: job.id,
-          title: job.title,
-          score,
-          threshold: autoSkipThreshold,
-        });
-      }
 
       completed += 1;
       progressHelpers.scoringJob(completed, unprocessedJobs.length, job.title);

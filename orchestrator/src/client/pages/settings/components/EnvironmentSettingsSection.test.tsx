@@ -7,11 +7,7 @@ import { EnvironmentSettingsSection } from "./EnvironmentSettingsSection";
 const EnvironmentSettingsHarness = () => {
   const methods = useForm<UpdateSettingsInput>({
     defaultValues: {
-      rxresumeEmail: "resume@example.com",
-      ukvisajobsEmail: "visa@example.com",
       basicAuthUser: "admin",
-      rxresumePassword: "",
-      ukvisajobsPassword: "",
       adzunaAppId: "adzuna-id",
       adzunaAppKey: "",
       basicAuthPassword: "",
@@ -26,17 +22,13 @@ const EnvironmentSettingsHarness = () => {
         <EnvironmentSettingsSection
           values={{
             readable: {
-              rxresumeEmail: "resume@example.com",
-              ukvisajobsEmail: "visa@example.com",
               adzunaAppId: "adzuna-id",
               basicAuthUser: "admin",
             },
             private: {
-              rxresumePasswordHint: null,
-              ukvisajobsPasswordHint: "pass",
-              adzunaAppKeyHint: "adzu",
-              basicAuthPasswordHint: "abcd",
-              webhookSecretHint: "sec-",
+              adzunaAppKeyHint: "****adzu",
+              basicAuthPasswordHint: "****abcd",
+              webhookSecretHint: "****",
             },
             basicAuthActive: true,
           }}
@@ -52,12 +44,10 @@ describe("EnvironmentSettingsSection", () => {
   it("renders values grouped logically and masks private secrets with hints", () => {
     render(<EnvironmentSettingsHarness />);
 
-    expect(screen.getByDisplayValue("visa@example.com")).toBeInTheDocument();
     expect(screen.getByDisplayValue("adzuna-id")).toBeInTheDocument();
 
-    expect(screen.getByText(/pass\*{8}/)).toBeInTheDocument();
-    expect(screen.getByText(/adzu\*{8}/)).toBeInTheDocument();
-    expect(screen.getByText(/abcd\*{8}/)).toBeInTheDocument();
+    expect(screen.getByText("****adzu")).toBeInTheDocument();
+    expect(screen.getByText("****abcd")).toBeInTheDocument();
 
     // Basic Auth
     expect(screen.getByLabelText("Enable basic authentication")).toBeChecked();
@@ -67,5 +57,6 @@ describe("EnvironmentSettingsSection", () => {
     expect(screen.getByText("Service Accounts")).toBeInTheDocument();
     expect(screen.getByText("Security")).toBeInTheDocument();
     expect(screen.queryByText("RxResume")).not.toBeInTheDocument();
+    expect(screen.queryByText("UKVisaJobs")).not.toBeInTheDocument();
   });
 });

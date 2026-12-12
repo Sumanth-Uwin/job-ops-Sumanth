@@ -6,16 +6,10 @@ import {
   extractProjectsFromProfile,
   normalizeResumeProjectsSettings,
 } from "@server/services/resumeProjects";
-import {
-  getRxResumeBaseResumeIdKey,
-  normalizeRxResumeMode,
-} from "@server/services/rxresume/baseResumeId";
 import { settingsRegistry } from "@shared/settings-registry";
 import type { UpdateSettingsInput } from "@shared/settings-schema";
 
-export type DeferredSideEffect =
-  | "refreshBackupScheduler"
-  | "clearRxResumeCaches";
+export type DeferredSideEffect = "refreshBackupScheduler";
 
 export type SettingsUpdateAction = {
   settingKey: SettingKey;
@@ -72,14 +66,6 @@ export const settingsUpdateRegistry: Partial<{
   [K in keyof UpdateSettingsInput]: SettingUpdateHandler<K>;
 }> = {};
 
-const RXRESUME_CACHE_INVALIDATION_KEYS = new Set<keyof UpdateSettingsInput>([
-  "rxresumeMode",
-  "rxresumeUrl",
-  "rxresumeApiKey",
-  "rxresumeEmail",
-  "rxresumePassword",
-  "rxresumeBaseResumeId",
-]);
 
 for (const [key, def] of Object.entries(settingsRegistry)) {
   if (def.kind === "virtual") continue;
@@ -112,31 +98,6 @@ for (const [key, def] of Object.entries(settingsRegistry)) {
     continue;
   }
 
-  if (key === "rxresumeBaseResumeId") {
-    settingsUpdateRegistry.rxresumeBaseResumeId = async ({
-      value,
-      context,
-    }) => {
-      const serialized = normalizeEnvInput(value as string | null | undefined);
-      const mode = normalizeRxResumeMode(
-        context.input.rxresumeMode ??
-          (await settingsRepo.getSetting("rxresumeMode")) ??
-          process.env.RXRESUME_MODE ??
-          null,
-      );
-      const modeSpecificKey = getRxResumeBaseResumeIdKey(mode);
-
-      return result({
-        actions: [
-          // Keep the legacy/current key in sync for compatibility and fallback.
-          persistAction("rxresumeBaseResumeId", serialized),
-          persistAction(modeSpecificKey, serialized),
-        ],
-        deferred: ["clearRxResumeCaches"],
-      });
-    };
-    continue;
-  }
 
   // Generic handler for all others
   settingsUpdateRegistry[key as keyof UpdateSettingsInput] = ({ value }) => {
@@ -158,11 +119,6 @@ for (const [key, def] of Object.entries(settingsRegistry)) {
     const deferred: DeferredSideEffect[] = [];
     if (isBackup) {
       deferred.push("refreshBackupScheduler");
-    }
-    if (
-      RXRESUME_CACHE_INVALIDATION_KEYS.has(key as keyof UpdateSettingsInput)
-    ) {
-      deferred.push("clearRxResumeCaches");
     }
 
     return result({

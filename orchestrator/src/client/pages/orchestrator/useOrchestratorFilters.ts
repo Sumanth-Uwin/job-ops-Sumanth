@@ -1,5 +1,14 @@
-import type { JobSource } from "@shared/types.js";
-import { useCallback, useEffect, useMemo } from "react";
+import type {
+  DatePostedFilter,
+  ExperiencePriority,
+  JobSource,
+  RemoteTypeFilter,
+} from "@shared/types.js";
+import {
+  EXPERIENCE_PRIORITY_VALUES,
+  isExperiencePriority,
+} from "@shared/types.js";
+import { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import type {
   JobSort,
@@ -30,20 +39,25 @@ const allowedSortKeys: JobSort["key"][] = [
   "employer",
 ];
 const allowedSortDirections: JobSort["direction"][] = ["asc", "desc"];
+const allowedRemoteTypes: RemoteTypeFilter[] = ["remote", "hybrid", "onsite"];
+const allowedDatePosted: DatePostedFilter[] = ["24h", "3d", "7d", "30d"];
+
+/** Parses a comma list into valid, de-duplicated priorities in canonical order. */
+export const parseExperienceParam = (
+  raw: string | null,
+): ExperiencePriority[] => {
+  if (!raw) return [];
+  const requested = new Set(
+    raw
+      .split(",")
+      .map((value) => value.trim())
+      .filter(isExperiencePriority),
+  );
+  return EXPERIENCE_PRIORITY_VALUES.filter((value) => requested.has(value));
+};
 
 export const useOrchestratorFilters = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-
-  useEffect(() => {
-    if (!searchParams.has("q")) return;
-    setSearchParams(
-      (prev) => {
-        prev.delete("q");
-        return prev;
-      },
-      { replace: true },
-    );
-  }, [searchParams, setSearchParams]);
 
   const sourceFilter =
     (searchParams.get("source") as JobSource | "all") || "all";
@@ -160,9 +174,137 @@ export const useOrchestratorFilters = () => {
     [setSearchParams],
   );
 
+  const searchQuery = searchParams.get("q") ?? "";
+  const setSearchQuery = useCallback(
+    (value: string) => {
+      setSearchParams(
+        (prev) => {
+          if (value) prev.set("q", value);
+          else prev.delete("q");
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const locationFilter = searchParams.get("location") ?? "";
+  const setLocationFilter = useCallback(
+    (value: string) => {
+      setSearchParams(
+        (prev) => {
+          if (value) prev.set("location", value);
+          else prev.delete("location");
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const remoteTypeFilter = useMemo((): RemoteTypeFilter | "all" => {
+    const raw = searchParams.get("remoteType") ?? "all";
+    return allowedRemoteTypes.includes(raw as RemoteTypeFilter)
+      ? (raw as RemoteTypeFilter)
+      : "all";
+  }, [searchParams]);
+
+  const setRemoteTypeFilter = useCallback(
+    (value: RemoteTypeFilter | "all") => {
+      setSearchParams(
+        (prev) => {
+          if (value === "all") prev.delete("remoteType");
+          else prev.set("remoteType", value);
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const datePostedFilter = useMemo((): DatePostedFilter | "all" => {
+    const raw = searchParams.get("datePosted") ?? "all";
+    return allowedDatePosted.includes(raw as DatePostedFilter)
+      ? (raw as DatePostedFilter)
+      : "all";
+  }, [searchParams]);
+
+  const setDatePostedFilter = useCallback(
+    (value: DatePostedFilter | "all") => {
+      setSearchParams(
+        (prev) => {
+          if (value === "all") prev.delete("datePosted");
+          else prev.set("datePosted", value);
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const experienceFilter = useMemo(
+    () => parseExperienceParam(searchParams.get("experience")),
+    [searchParams],
+  );
+
+  const setExperienceFilter = useCallback(
+    (values: ExperiencePriority[]) => {
+      const next = parseExperienceParam(values.join(","));
+      setSearchParams(
+        (prev) => {
+          if (next.length > 0) prev.set("experience", next.join(","));
+          else prev.delete("experience");
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  // Defaults to true; only an explicit "false" excludes unknown experience.
+  const includeUnknownExperience =
+    searchParams.get("includeUnknownExperience") !== "false";
+
+  const setIncludeUnknownExperience = useCallback(
+    (value: boolean) => {
+      setSearchParams(
+        (prev) => {
+          if (value) prev.delete("includeUnknownExperience");
+          else prev.set("includeUnknownExperience", "false");
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  // Saved search id from the URL. "all" means no saved search filter.
+  const savedSearchFilter = searchParams.get("savedSearch") || "all";
+
+  const setSavedSearchFilter = useCallback(
+    (value: string) => {
+      setSearchParams(
+        (prev) => {
+          if (value === "all") prev.delete("savedSearch");
+          else prev.set("savedSearch", value);
+          return prev;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
   const resetFilters = useCallback(() => {
     setSearchParams(
       (prev) => {
+        prev.delete("savedSearch");
         prev.delete("source");
         prev.delete("sponsor");
         prev.delete("salaryMode");
@@ -170,6 +312,12 @@ export const useOrchestratorFilters = () => {
         prev.delete("salaryMax");
         prev.delete("minSalary");
         prev.delete("sort");
+        prev.delete("q");
+        prev.delete("location");
+        prev.delete("remoteType");
+        prev.delete("datePosted");
+        prev.delete("experience");
+        prev.delete("includeUnknownExperience");
         return prev;
       },
       { replace: true },
@@ -178,12 +326,26 @@ export const useOrchestratorFilters = () => {
 
   return {
     searchParams,
+    searchQuery,
+    setSearchQuery,
     sourceFilter,
     setSourceFilter,
     sponsorFilter,
     setSponsorFilter,
     salaryFilter,
     setSalaryFilter,
+    locationFilter,
+    setLocationFilter,
+    remoteTypeFilter,
+    setRemoteTypeFilter,
+    datePostedFilter,
+    setDatePostedFilter,
+    experienceFilter,
+    setExperienceFilter,
+    includeUnknownExperience,
+    setIncludeUnknownExperience,
+    savedSearchFilter,
+    setSavedSearchFilter,
     sort,
     setSort,
     resetFilters,

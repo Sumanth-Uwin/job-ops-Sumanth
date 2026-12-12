@@ -1,15 +1,24 @@
 import { z } from "zod";
 
 export const EXTRACTOR_SOURCE_IDS = [
-  "gradcracker",
   "indeed",
   "linkedin",
   "glassdoor",
-  "ukvisajobs",
   "adzuna",
   "hiringcafe",
   "startupjobs",
   "workingnomads",
+  "workday",
+  "icims",
+  "greenhouse",
+  "lever",
+  "ashby",
+  "phenom",
+  "successfactors",
+  "bofa",
+  "avature",
+  "talentbrew",
+  "firecrawl",
   "manual",
 ] as const;
 
@@ -27,22 +36,9 @@ export const EXTRACTOR_SOURCE_METADATA: Record<
   ExtractorSourceId,
   ExtractorSourceMetadata
 > = {
-  gradcracker: {
-    label: "Gradcracker",
-    order: 10,
-    category: "pipeline",
-    ukOnly: true,
-  },
   indeed: { label: "Indeed", order: 20, category: "pipeline" },
   linkedin: { label: "LinkedIn", order: 30, category: "pipeline" },
   glassdoor: { label: "Glassdoor", order: 40, category: "pipeline" },
-  ukvisajobs: {
-    label: "UK Visa Jobs",
-    order: 50,
-    category: "pipeline",
-    requiresCredentials: true,
-    ukOnly: true,
-  },
   adzuna: {
     label: "Adzuna",
     order: 60,
@@ -55,6 +51,63 @@ export const EXTRACTOR_SOURCE_METADATA: Record<
     label: "Working Nomads",
     order: 90,
     category: "pipeline",
+  },
+  workday: {
+    label: "Workday",
+    order: 92,
+    category: "manual",
+  },
+  icims: {
+    label: "iCIMS",
+    order: 94,
+    category: "pipeline",
+  },
+  greenhouse: {
+    label: "Greenhouse",
+    order: 96,
+    category: "pipeline",
+  },
+  lever: {
+    label: "Lever",
+    order: 97,
+    category: "pipeline",
+  },
+  ashby: {
+    label: "Ashby",
+    order: 98,
+    category: "pipeline",
+  },
+  phenom: {
+    label: "Phenom",
+    order: 99,
+    category: "pipeline",
+  },
+  successfactors: {
+    label: "SAP SuccessFactors",
+    order: 99,
+    category: "pipeline",
+  },
+  bofa: {
+    label: "Bank of America",
+    order: 99,
+    category: "pipeline",
+  },
+  avature: {
+    label: "Avature",
+    order: 99,
+    category: "pipeline",
+  },
+  talentbrew: {
+    label: "TalentBrew",
+    order: 99,
+    category: "pipeline",
+  },
+  // Company careers pages without a known ATS. Read by the watchlist scheduler,
+  // not by the pipeline run, so it is not a pipeline source.
+  firecrawl: {
+    label: "Company careers (Firecrawl)",
+    order: 95,
+    category: "manual",
   },
   manual: { label: "Manual", order: 100, category: "manual" },
 };

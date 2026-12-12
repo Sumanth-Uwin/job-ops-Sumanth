@@ -1,5 +1,12 @@
 import type { LatexResumeFile, ResumeProfile } from "@shared/types";
-import type { TailoredExperienceInput } from "./rxresume/tailoring";
+
+type TailoredExperienceItem = {
+  company?: string;
+  position?: string;
+  summary?: string;
+};
+
+type TailoredExperienceInput = TailoredExperienceItem[] | string | null | undefined;
 
 /**
  * Decodes LaTeX escape sequences into plain readable text.

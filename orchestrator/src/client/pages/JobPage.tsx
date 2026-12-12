@@ -307,8 +307,8 @@ export const JobPage: React.FC = () => {
   const handleRegeneratePdf = async () => {
     await runAction("regenerate-pdf", async () => {
       if (!job) return;
-      await generatePdfMutation.mutateAsync(job.id);
-      toast.success("Resume PDF generated");
+      await generatePdfMutation.mutateAsync({ id: job.id, force: true });
+      toast.success("Resume PDF regenerated with fresh tailoring");
     });
   };
 

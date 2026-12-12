@@ -19,17 +19,20 @@ import type {
   JobChatMessage,
   JobChatStreamEvent,
   JobChatThread,
+  JobFeedSortDirection,
+  JobFeedSortKey,
   JobListItem,
   JobOutcome,
   JobSource,
+  JobsFeedResponse,
   JobsListResponse,
   JobsRevisionResponse,
   JobTracerLinksResponse,
+  LatexProfileDocument,
   LatexResumeFile,
   LatexResumeMatchScore,
   LatexResumeRecord,
   LatexResumeSummary,
-  LatexProfileDocument,
   ManualJobDraft,
   ManualJobFetchResponse,
   ManualJobInferenceResponse,
@@ -44,7 +47,10 @@ import type {
   ProfileStatusResponse,
   ResumeProfile,
   ResumeProjectCatalogItem,
-  RxResumeMode,
+  SavedSearch,
+  SavedSearchInput,
+  SavedSearchUpdateInput,
+  ScrapeScheduleConfig,
   StageEvent,
   StageEventMetadata,
   StageTransitionTarget,
@@ -54,6 +60,9 @@ import type {
   VisaSponsor,
   VisaSponsorSearchResponse,
   VisaSponsorStatusResponse,
+  WatchlistCreateInput,
+  WatchlistEntry,
+  WatchlistUpdateInput,
 } from "@shared/types";
 import { bucketQueryLength, trackProductEvent } from "@/lib/analytics";
 import { showDemoBlockedToast, showDemoSimulatedToast } from "@/lib/demo-toast";
@@ -355,7 +364,62 @@ async function fetchApi<T>(
   }
 }
 
+// Saved searches API
+export async function getSavedSearches(): Promise<{
+  searches: SavedSearch[];
+}> {
+  return fetchApi<{ searches: SavedSearch[] }>("/saved-searches");
+}
+
+export async function createSavedSearch(
+  input: SavedSearchInput,
+): Promise<SavedSearch> {
+  return fetchApi<SavedSearch>("/saved-searches", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateSavedSearch(
+  id: string,
+  input: SavedSearchUpdateInput,
+): Promise<SavedSearch> {
+  return fetchApi<SavedSearch>(`/saved-searches/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteSavedSearch(id: string): Promise<void> {
+  await fetchApi<void>(`/saved-searches/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 // Jobs API
+export interface JobFeedQueryOptions {
+  statuses?: string[];
+  view?: "full" | "list";
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  sources?: string[];
+  location?: string;
+  remoteType?: "remote" | "hybrid" | "onsite";
+  salaryMin?: number;
+  salaryMax?: number;
+  datePosted?: "24h" | "3d" | "7d" | "30d";
+  savedSearchId?: string;
+  /** Experience categories to keep; empty or omitted means no filter. */
+  experiencePriorities?: ExperiencePriority[];
+  /** Keep jobs with no detected experience (default true on the server). */
+  includeUnknownExperience?: boolean;
+  /** Exclude closed jobs (closedAt set). */
+  openOnly?: boolean;
+  sort?: JobFeedSortKey;
+  sortDirection?: JobFeedSortDirection;
+}
+
 export function getJobs(): Promise<JobsListResponse<JobListItem>>;
 export function getJobs(options: {
   statuses?: string[];
@@ -365,16 +429,47 @@ export function getJobs(options?: {
   statuses?: string[];
   view: "full";
 }): Promise<JobsListResponse<Job>>;
-export async function getJobs(options?: {
-  statuses?: string[];
-  view?: "full" | "list";
-}): Promise<JobsListResponse<Job> | JobsListResponse<JobListItem>> {
+export function getJobs(
+  options?: JobFeedQueryOptions,
+): Promise<JobsFeedResponse<Job> | JobsFeedResponse<JobListItem>>;
+/**
+ * GET /api/jobs. Results are only paginated when `page`/`pageSize` is passed;
+ * otherwise every matching job is returned.
+ */
+export async function getJobs(
+  options?: JobFeedQueryOptions,
+): Promise<JobsFeedResponse<Job> | JobsFeedResponse<JobListItem>> {
   const params = new URLSearchParams();
   if (options?.statuses?.length)
     params.set("status", options.statuses.join(","));
   if (options?.view) params.set("view", options.view);
+  if (options?.page) params.set("page", String(options.page));
+  if (options?.pageSize) params.set("pageSize", String(options.pageSize));
+  if (options?.search) params.set("search", options.search);
+  if (options?.sources?.length)
+    params.set("sources", options.sources.join(","));
+  if (options?.location) params.set("location", options.location);
+  if (options?.remoteType) params.set("remoteType", options.remoteType);
+  if (options?.salaryMin != null)
+    params.set("salaryMin", String(options.salaryMin));
+  if (options?.salaryMax != null)
+    params.set("salaryMax", String(options.salaryMax));
+  if (options?.datePosted) params.set("datePosted", options.datePosted);
+  if (options?.savedSearchId)
+    params.set("savedSearchId", options.savedSearchId);
+  if (options?.experiencePriorities?.length)
+    params.set("experiencePriority", options.experiencePriorities.join(","));
+  if (options?.includeUnknownExperience != null)
+    params.set(
+      "includeUnknownExperience",
+      String(options.includeUnknownExperience),
+    );
+  if (options?.openOnly) params.set("open", "true");
+  if (options?.sort) params.set("sort", options.sort);
+  if (options?.sort && options.sortDirection)
+    params.set("sortDir", options.sortDirection);
   const query = params.toString();
-  return fetchApi<JobsListResponse<Job> | JobsListResponse<JobListItem>>(
+  return fetchApi<JobsFeedResponse<Job> | JobsFeedResponse<JobListItem>>(
     `/jobs${query ? `?${query}` : ""}`,
   );
 }
@@ -403,6 +498,41 @@ export async function updateJob(
     method: "PATCH",
     body: JSON.stringify(update),
   });
+}
+
+export interface DigestEntryResponse {
+  id: string;
+  title: string;
+  employer: string;
+  location: string | null;
+  source: string;
+  jobUrl: string;
+  applicationLink: string | null;
+  datePosted: string | null;
+  discoveredAt: string;
+  suitabilityScore: number | null;
+  isRemote: boolean | null;
+}
+
+export interface DigestResponse {
+  generatedAt: string;
+  hours: number;
+  count: number;
+  entries: DigestEntryResponse[];
+  markdown: string;
+}
+
+export async function getDigest(hours: number): Promise<DigestResponse> {
+  return fetchApi<DigestResponse>(`/digest?hours=${hours}`);
+}
+
+export async function saveDigest(
+  hours: number,
+): Promise<{ path: string; count: number }> {
+  return fetchApi<{ path: string; count: number }>(
+    `/digest/save?hours=${hours}`,
+    { method: "POST" },
+  );
 }
 
 export async function getTracerAnalytics(options?: {
@@ -831,8 +961,14 @@ export async function summarizeJob(
   });
 }
 
-export async function generateJobPdf(id: string): Promise<Job> {
-  return fetchApi<Job>(`/jobs/${id}/generate-pdf`, {
+export async function generateJobPdf(
+  id: string,
+  options?: { force?: boolean },
+): Promise<Job> {
+  const url = options?.force
+    ? `/jobs/${id}/generate-pdf?force=true`
+    : `/jobs/${id}/generate-pdf`;
+  return fetchApi<Job>(url, {
     method: "POST",
   });
 }
@@ -981,6 +1117,7 @@ export async function getPipelineStatus(): Promise<PipelineStatusResponse> {
 export async function runPipeline(config?: {
   topN?: number;
   minSuitabilityScore?: number;
+  enableScoring?: boolean;
   sources?: JobSource[];
   experiencePriorities?: ExperiencePriority[];
 }): Promise<{ message: string }> {
@@ -1303,19 +1440,6 @@ export async function getProfileProjects(): Promise<
 export async function getResumeProjectsCatalog(): Promise<
   ResumeProjectCatalogItem[]
 > {
-  try {
-    const settings = await getSettings();
-    if (settings.rxresumeBaseResumeId) {
-      return await getRxResumeProjects(
-        settings.rxresumeBaseResumeId,
-        undefined,
-        settings.rxresumeMode?.value,
-      );
-    }
-  } catch {
-    // fall through to profile-based projects
-  }
-
   return getProfileProjects();
 }
 
@@ -1405,12 +1529,9 @@ export async function updateSettings(
   });
 }
 
-export async function getRxResumes(
-  mode?: RxResumeMode,
-): Promise<{ id: string; name: string }[]> {
-  const query = mode ? `?mode=${encodeURIComponent(mode)}` : "";
+export async function getRxResumes(): Promise<{ id: string; name: string }[]> {
   const data = await fetchApi<{ resumes: { id: string; name: string }[] }>(
-    `/settings/rx-resumes${query}`,
+    "/settings/rx-resumes",
   );
   return data.resumes;
 }
@@ -1473,11 +1594,9 @@ export async function deleteLatexResumes(ids: string[]): Promise<{
 export async function getRxResumeProjects(
   resumeId: string,
   signal?: AbortSignal,
-  mode?: RxResumeMode,
 ): Promise<ResumeProjectCatalogItem[]> {
-  const query = mode ? `?mode=${encodeURIComponent(mode)}` : "";
   const data = await fetchApi<{ projects: ResumeProjectCatalogItem[] }>(
-    `/settings/rx-resumes/${encodeURIComponent(resumeId)}/projects${query}`,
+    `/settings/rx-resumes/${encodeURIComponent(resumeId)}/projects`,
     { signal },
   );
   return data.projects;
@@ -1604,5 +1723,105 @@ export async function prepareAutofill(jobIds: string[]): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jobIds }),
+  });
+}
+
+// Watchlist API
+export async function getWatchlistEntries(): Promise<{
+  entries: WatchlistEntry[];
+}> {
+  return fetchApi<{ entries: WatchlistEntry[] }>("/watchlist");
+}
+
+export async function createWatchlistEntry(
+  input: WatchlistCreateInput,
+): Promise<WatchlistEntry> {
+  return fetchApi<WatchlistEntry>("/watchlist", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateWatchlistEntry(
+  id: string,
+  input: WatchlistUpdateInput,
+): Promise<WatchlistEntry> {
+  return fetchApi<WatchlistEntry>(`/watchlist/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteWatchlistEntry(id: string): Promise<void> {
+  await fetchApi<void>(`/watchlist/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function scrapeWatchlistEntry(
+  id: string,
+): Promise<{ jobsFound: number; jobsImported: number; error: string | null }> {
+  return fetchApi(`/watchlist/${encodeURIComponent(id)}/scrape`, {
+    method: "POST",
+  });
+}
+
+export async function scrapeAllWatchlist(): Promise<{
+  scraped: number;
+  results: Array<{
+    id: string;
+    companyName: string;
+    jobsFound: number;
+    jobsImported: number;
+    error: string | null;
+  }>;
+}> {
+  return fetchApi("/watchlist/scrape-all", { method: "POST" });
+}
+
+export async function getScrapeSchedule(): Promise<ScrapeScheduleConfig> {
+  return fetchApi<ScrapeScheduleConfig>("/watchlist/schedule");
+}
+
+export async function updateScrapeSchedule(input: {
+  enabled?: boolean;
+  intervalHours?: number;
+}): Promise<ScrapeScheduleConfig> {
+  return fetchApi<ScrapeScheduleConfig>("/watchlist/schedule", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+// Score all API (bulk scoring of unscored discovered jobs)
+
+type ScoreAllRequest = import("@shared/types").ScoreAllRequest;
+type ScoreAllDryRunResponse = import("@shared/types").ScoreAllDryRunResponse;
+type ScoreAllStartResponse = import("@shared/types").ScoreAllStartResponse;
+type ScoreAllStatus = import("@shared/types").ScoreAllStatus;
+type ScoreAllCancelResponse = import("@shared/types").ScoreAllCancelResponse;
+
+export async function scoreAllJobs(
+  input: ScoreAllRequest & { dryRun: true },
+): Promise<ScoreAllDryRunResponse>;
+export async function scoreAllJobs(
+  input?: ScoreAllRequest & { dryRun?: false },
+): Promise<ScoreAllStartResponse>;
+export async function scoreAllJobs(
+  input: ScoreAllRequest = {},
+): Promise<ScoreAllDryRunResponse | ScoreAllStartResponse> {
+  return fetchApi<ScoreAllDryRunResponse | ScoreAllStartResponse>(
+    "/jobs/score-all",
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
+export async function getScoreAllStatus(): Promise<ScoreAllStatus> {
+  return fetchApi<ScoreAllStatus>("/jobs/score-all/status");
+}
+
+export async function cancelScoreAll(): Promise<ScoreAllCancelResponse> {
+  return fetchApi<ScoreAllCancelResponse>("/jobs/score-all/cancel", {
+    method: "POST",
   });
 }

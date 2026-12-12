@@ -10,28 +10,73 @@
  * PATCH /api/autofill/mark-applied/:jobId
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import { badRequest, notFound as notFoundError } from "@infra/errors";
-import { ok, fail } from "@infra/http";
+import { fail, ok } from "@infra/http";
 import { logger } from "@infra/logger";
+import { getDataDir } from "@server/config/dataDir";
+import { db, schema } from "@server/db/index";
 import { getJobById, updateJob } from "@server/repositories/jobs";
 import { prepareAutofillPlan } from "@server/services/autofill";
-import { Router } from "express";
-import { db, schema } from "@server/db/index";
 import { inArray } from "drizzle-orm";
-import { getDataDir } from "@server/config/dataDir";
+import { Router } from "express";
 
 export const autofillRouter = Router();
 
-// Allow Chrome extensions and all local origins
-autofillRouter.use((_req, res, next) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
-  next();
-});
-autofillRouter.options("*", (_req, res) => res.sendStatus(204));
+// CORS for this router is handled by the app-level allowlist (app.ts), which
+// permits chrome-extension:// origins. The extension fetches from its popup /
+// background service worker, never from content scripts.
+
+function isPathInside(root: string, target: string): boolean {
+  const rel = relative(root, target);
+  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/**
+ * Resolve the resume PDF for a job, only ever returning a real file contained
+ * in `<dataDir>/pdfs`. Symlinks are resolved before the containment check.
+ */
+export async function resolveJobResumePdf(job: {
+  id: string;
+  pdfPath?: string | null;
+}): Promise<string | null> {
+  const dataDir = getDataDir();
+  const pdfDir = join(dataDir, "pdfs");
+  let realPdfDir: string;
+  try {
+    realPdfDir = await realpath(pdfDir);
+  } catch {
+    return null;
+  }
+
+  const candidates: string[] = [];
+  const storedPath = job.pdfPath?.trim();
+  if (storedPath) {
+    if (storedPath.startsWith("/pdfs/")) {
+      candidates.push(join(pdfDir, storedPath.slice("/pdfs/".length)));
+    } else if (isAbsolute(storedPath)) {
+      candidates.push(storedPath);
+    } else {
+      candidates.push(resolve(dataDir, storedPath));
+    }
+  }
+  candidates.push(join(pdfDir, `resume_${job.id}.pdf`));
+
+  for (const candidate of candidates) {
+    try {
+      const realCandidate = await realpath(candidate);
+      if (extname(realCandidate).toLowerCase() !== ".pdf") continue;
+      if (!isPathInside(realPdfDir, realCandidate)) continue;
+      if (!(await stat(realCandidate)).isFile()) continue;
+      return realCandidate;
+    } catch {
+      // missing / unreadable candidate — try the next one
+    }
+  }
+  return null;
+}
 
 // POST /api/autofill/prepare — kick off background preparation for selected jobs
 autofillRouter.post("/prepare", async (req, res) => {
@@ -79,9 +124,7 @@ autofillRouter.get("/jobs", async (_req, res) => {
       status: schema.jobs.status,
     })
     .from(schema.jobs)
-    .where(
-      inArray(schema.jobs.status, ["ready", "discovered"]),
-    )
+    .where(inArray(schema.jobs.status, ["ready", "discovered"]))
     .orderBy(schema.jobs.suitabilityScore);
 
   return ok(res, { jobs: rows.reverse() });
@@ -106,7 +149,12 @@ autofillRouter.get("/plan/:jobId", async (req, res) => {
   try {
     plan = JSON.parse(job.autofillPlan);
   } catch {
-    return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message: "Corrupt plan JSON" });
+    return fail(res, {
+      name: "AppError",
+      status: 500,
+      code: "INTERNAL_ERROR" as const,
+      message: "Corrupt plan JSON",
+    });
   }
 
   return ok(res, { status: "ready", plan });
@@ -117,59 +165,48 @@ autofillRouter.get("/resume/:jobId", async (req, res) => {
   const job = await getJobById(req.params.jobId);
   if (!job) return fail(res, notFoundError("Job not found"));
 
-  const dataDir = getDataDir();
-  const candidates = [
-    job.pdfPath ? join(dataDir, job.pdfPath) : null,
-    job.pdfPath ?? null,
-  ].filter(Boolean) as string[];
+  const pdfFile = await resolveJobResumePdf(job);
+  if (!pdfFile) {
+    return fail(res, notFoundError("No resume PDF found for this job"));
+  }
 
-  // Also search pdfs/ folder by employer slug
-  const slug = job.employer.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  candidates.push(
-    join(dataDir, "pdfs", `${slug}-resume.pdf`),
-    join(dataDir, "pdfs", `full-stack-developer-sumanth-pabba-resume-${job.id}.pdf`),
+  const slug =
+    job.employer
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "job";
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="resume-${slug}.pdf"`,
   );
-
-  // Fallback: any resume pdf in pdfs/
-  const pdfDir = join(dataDir, "pdfs");
-  for (const c of candidates) {
-    if (c && existsSync(c)) {
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Content-Disposition", `attachment; filename="resume-${slug}.pdf"`);
-      return res.sendFile(c);
-    }
-  }
-
-  // Last resort: first resume PDF found in pdfs/
-  try {
-    const { readdirSync } = await import("node:fs");
-    const pdfs = readdirSync(pdfDir).filter(
-      (f) => f.endsWith(".pdf") && f.toLowerCase().includes("resume"),
-    );
-    if (pdfs.length > 0) {
-      const fallback = join(pdfDir, pdfs[0]);
-      res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Access-Control-Allow-Origin", "*");
-      res.setHeader("Content-Disposition", `attachment; filename="resume.pdf"`);
-      return res.sendFile(fallback);
-    }
-  } catch {
-    // ignore
-  }
-
-  return fail(res, notFoundError("No resume PDF found for this job"));
+  return res.sendFile(pdfFile, { dotfiles: "deny" });
 });
 
 // GET /api/autofill/profile — parsed apply-details as JSON for extension context
 autofillRouter.get("/profile", (_req, res) => {
+  // `source` is a label only; never return absolute filesystem paths.
   const candidates = [
-    process.env.APPLY_DETAILS_PATH,
-    join(process.cwd(), "..", "..", "careerops", "career-ops", "config", "apply-details.txt"),
-    join(process.cwd(), "config", "apply-details.txt"),
-  ].filter(Boolean) as string[];
+    { source: "env:APPLY_DETAILS_PATH", path: process.env.APPLY_DETAILS_PATH },
+    {
+      source: "career-ops/config/apply-details.txt",
+      path: join(
+        process.cwd(),
+        "..",
+        "..",
+        "careerops",
+        "career-ops",
+        "config",
+        "apply-details.txt",
+      ),
+    },
+    {
+      source: "config/apply-details.txt",
+      path: join(process.cwd(), "config", "apply-details.txt"),
+    },
+  ].filter((c): c is { source: string; path: string } => Boolean(c.path));
 
-  for (const p of candidates) {
+  for (const { source, path: p } of candidates) {
     try {
       const raw = readFileSync(p, "utf8");
       const profile: Record<string, string> = {};
@@ -182,7 +219,7 @@ autofillRouter.get("/profile", (_req, res) => {
           profile[key] = val;
         }
       }
-      return ok(res, { profile, source: p });
+      return ok(res, { profile, source });
     } catch {
       // try next
     }
@@ -201,6 +238,10 @@ autofillRouter.patch("/mark-applied/:jobId", async (req, res) => {
     appliedAt: new Date().toISOString(),
   });
 
-  logger.info("Job marked applied via extension", { jobId: job.id, employer: job.employer, title: job.title });
-  return ok(res, { success: true });
+  logger.info("Job marked applied via extension", {
+    jobId: job.id,
+    employer: job.employer,
+    title: job.title,
+  });
+  return ok(res, { applied: true });
 });

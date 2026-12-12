@@ -12,6 +12,9 @@ import { Toaster } from "@/components/ui/sonner";
 import { BasicAuthPrompt } from "./components/BasicAuthPrompt";
 import { OnboardingGate } from "./components/OnboardingGate";
 import { useDemoInfo } from "./hooks/useDemoInfo";
+import { CompaniesPage } from "./pages/CompaniesPage";
+import { SavedSearchesPage } from "./pages/SavedSearchesPage";
+import { DigestPage } from "./pages/DigestPage";
 import { GmailOauthCallbackPage } from "./pages/GmailOauthCallbackPage";
 import { HomePage } from "./pages/HomePage";
 import { InProgressBoardPage } from "./pages/InProgressBoardPage";
@@ -143,6 +146,12 @@ export const App: React.FC = () => {
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/tracer-links" element={<TracerLinksPage />} />
                 <Route path="/visa-sponsors" element={<VisaSponsorsPage />} />
+                <Route path="/digest" element={<DigestPage />} />
+                <Route path="/companies" element={<CompaniesPage />} />
+                <Route
+                  path="/saved-searches"
+                  element={<SavedSearchesPage />}
+                />
                 <Route path="/tracking-inbox" element={<TrackingInboxPage />} />
                 <Route path="/jobs/:tab" element={<OrchestratorPage />} />
                 <Route

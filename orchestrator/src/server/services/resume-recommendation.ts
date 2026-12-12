@@ -1,13 +1,13 @@
+import {
+  getLatexResumeRecord,
+  listLatexResumeRecords,
+} from "@server/repositories/latex-resumes";
 import type {
   Job,
   LatexResumeMatchScore,
   LatexResumeRecord,
   LatexResumeSummary,
 } from "@shared/types";
-import {
-  getLatexResumeRecord,
-  listLatexResumeRecords,
-} from "@server/repositories/latex-resumes";
 import { scoreResumeMatchWithAi } from "./resume-match-ai";
 
 export type ResumeRecommendation = {
@@ -118,7 +118,11 @@ const KEY_PHRASES = [
   "frontend",
 ] as const;
 
-function tokenize(value: string): string[] {
+/**
+ * Split text into lowercase alphanumeric tokens (>= 3 chars, stopwords removed).
+ * Shared with the heuristic job scorer so both use identical whole-token rules.
+ */
+export function tokenize(value: string): string[] {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, " ")
@@ -184,7 +188,13 @@ function extractRoleSignals(job: Job): string[] {
 }
 
 function scoreResumeAgainstJob(job: Job, resume: LatexResumeRecord): number {
-  const jobText = [job.title, job.employer, job.location, job.jobDescription, job.skills]
+  const jobText = [
+    job.title,
+    job.employer,
+    job.location,
+    job.jobDescription,
+    job.skills,
+  ]
     .filter(Boolean)
     .join(" ");
   const jobTokens = new Set(tokenize(jobText));
@@ -252,7 +262,9 @@ export async function listResumeMatchesForJob(
   options?: { useAi?: boolean },
 ): Promise<ResumeMatch[]> {
   if (!options?.useAi && job.resumeMatches && job.resumeMatches.length > 0) {
-    return [...job.resumeMatches].sort((left, right) => right.score - left.score);
+    return [...job.resumeMatches].sort(
+      (left, right) => right.score - left.score,
+    );
   }
 
   const summaries = await listLatexResumeRecords();

@@ -1,110 +1,130 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  LatexProfileDocument,
+  LatexResumeFile,
+  LatexResumeRecord,
+  LatexResumeSummary,
+  ResumeProfile,
+} from "@shared/types";
+import { createJob as makeJob } from "@shared/testing/factories";
+import type { ResumeMatch } from "./resume-recommendation";
 import { clearProfileCache, getProfile } from "./profile";
 
-// Mock the dependencies
-vi.mock("../repositories/settings", () => ({
-  getSetting: vi.fn(),
-}));
+vi.mock("../repositories/jobs");
+vi.mock("../repositories/latex-resumes");
+vi.mock("./local-profile");
+vi.mock("./resume-recommendation");
+vi.mock("./latex-parser");
 
-vi.mock("./rxresume", () => ({
-  getResume: vi.fn(),
-  RxResumeAuthConfigError: class RxResumeAuthConfigError extends Error {
-    constructor() {
-      super("Reactive Resume credentials not configured.");
-      this.name = "RxResumeAuthConfigError";
-    }
-  },
-}));
+import { getJobById } from "../repositories/jobs";
+import {
+  getLatexResumeRecord,
+  listLatexResumeRecords,
+} from "../repositories/latex-resumes";
+import { getStoredLatexProfile } from "./local-profile";
+import { listResumeMatchesForJob } from "./resume-recommendation";
+import { parseLatexToProfile } from "./latex-parser";
 
-import { getSetting } from "../repositories/settings";
-import { getResume, RxResumeAuthConfigError } from "./rxresume";
+const mockProfile: ResumeProfile = {
+  basics: { name: "Test User" },
+};
+
+const mockFiles: LatexResumeFile[] = [
+  { path: "main.tex", content: "\\documentclass{article}" },
+];
+
+const mockSummary: LatexResumeSummary = {
+  id: "rec-1",
+  name: "Test Resume",
+  entryFile: "main.tex",
+  fileCount: 1,
+  pdfUrl: null,
+  compileError: null,
+  createdAt: "2024-01-01T00:00:00Z",
+  updatedAt: "2024-01-01T00:00:00Z",
+};
+
+const mockRecord: LatexResumeRecord = {
+  ...mockSummary,
+  files: mockFiles,
+};
+
+const mockLatexProfileDoc: LatexProfileDocument = {
+  latex: "\\documentclass{article}",
+  profile: mockProfile,
+  updatedAt: "2024-01-01T00:00:00Z",
+};
 
 describe("getProfile", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     clearProfileCache();
+    vi.mocked(listLatexResumeRecords).mockResolvedValue([]);
+    vi.mocked(getLatexResumeRecord).mockResolvedValue(null);
+    vi.mocked(getStoredLatexProfile).mockResolvedValue(null);
+    vi.mocked(parseLatexToProfile).mockReturnValue(mockProfile);
   });
 
-  it("should throw an error if rxresumeBaseResumeId is not configured", async () => {
-    vi.mocked(getSetting).mockResolvedValue(null);
-
-    await expect(getProfile()).rejects.toThrow(
-      "Base resume not configured. Please select a base resume from your RxResume account in Settings.",
-    );
-  });
-
-  it("should fetch profile from Reactive Resume when configured", async () => {
-    const mockResumeData = { basics: { name: "Test User" } };
-    vi.mocked(getSetting).mockResolvedValue("test-resume-id");
-    vi.mocked(getResume).mockResolvedValue({
-      id: "test-resume-id",
-      data: mockResumeData,
-    } as any);
+  it("returns profile from stored latex document when no records exist", async () => {
+    vi.mocked(getStoredLatexProfile).mockResolvedValue(mockLatexProfileDoc);
 
     const profile = await getProfile();
 
-    expect(getSetting).toHaveBeenCalledWith("rxresumeMode");
-    expect(getSetting).toHaveBeenCalledWith("rxresumeBaseResumeId");
-    expect(getResume).toHaveBeenCalledWith("test-resume-id");
-    expect(profile).toEqual(mockResumeData);
+    expect(profile).toEqual(mockProfile);
   });
 
-  it("should cache the profile and not refetch on subsequent calls", async () => {
-    const mockResumeData = { basics: { name: "Test User" } };
-    vi.mocked(getSetting).mockResolvedValue("test-resume-id");
-    vi.mocked(getResume).mockResolvedValue({
-      id: "test-resume-id",
-      data: mockResumeData,
-    } as any);
+  it("returns profile from first latex resume record", async () => {
+    vi.mocked(listLatexResumeRecords).mockResolvedValue([mockSummary]);
+    vi.mocked(getLatexResumeRecord).mockResolvedValue(mockRecord);
 
-    await getProfile();
-    await getProfile();
+    const profile = await getProfile();
 
-    // The helper reads mode + legacy/per-mode resume-id settings each call.
-    expect(getSetting).toHaveBeenCalledTimes(10);
-    // But getResume should only be called once due to caching
-    expect(getResume).toHaveBeenCalledTimes(1);
+    expect(getLatexResumeRecord).toHaveBeenCalledWith("rec-1");
+    expect(parseLatexToProfile).toHaveBeenCalledWith(mockFiles);
+    expect(profile).toEqual(mockProfile);
   });
 
-  it("should refetch when forceRefresh is true", async () => {
-    const mockResumeData = { basics: { name: "Test User" } };
-    vi.mocked(getSetting).mockResolvedValue("test-resume-id");
-    vi.mocked(getResume).mockResolvedValue({
-      id: "test-resume-id",
-      data: mockResumeData,
-    } as any);
-
-    await getProfile();
-    await getProfile(true);
-
-    expect(getResume).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(getResume).mock.calls[0]).toEqual(["test-resume-id"]);
-    expect(vi.mocked(getResume).mock.calls[1]).toEqual([
-      "test-resume-id",
-      { forceRefresh: true },
-    ]);
-  });
-
-  it("should throw user-friendly error on credential issues", async () => {
-    vi.mocked(getSetting).mockResolvedValue("test-resume-id");
-    vi.mocked(getResume).mockRejectedValue(
-      new (RxResumeAuthConfigError as unknown as new () => Error)(),
-    );
-
+  it("throws when no latex profile or records are configured", async () => {
     await expect(getProfile()).rejects.toThrow(
-      "Reactive Resume credentials not configured.",
+      "Local LaTeX profile is not configured. Upload and save a LaTeX resume first.",
     );
   });
 
-  it("should throw error if resume data is empty", async () => {
-    vi.mocked(getSetting).mockResolvedValue("test-resume-id");
-    vi.mocked(getResume).mockResolvedValue({
-      id: "test-resume-id",
-      data: null,
-    } as any);
+  it("uses job-matched resume when jobId is provided and a match is found", async () => {
+    const job = makeJob({ id: "job-1" });
+    const matchedSummary: LatexResumeSummary = { ...mockSummary, id: "rec-match" };
+    const matchedRecord: LatexResumeRecord = { ...matchedSummary, files: mockFiles };
+    const match: ResumeMatch = {
+      resumeId: "rec-match",
+      resumeName: "Matched Resume",
+      score: 0.9,
+      entryFile: "main.tex",
+      fileCount: 1,
+      pdfUrl: null,
+      compileError: null,
+    };
 
-    await expect(getProfile()).rejects.toThrow(
-      "Resume data is empty or invalid",
-    );
+    vi.mocked(getJobById).mockResolvedValue(job);
+    vi.mocked(listResumeMatchesForJob).mockResolvedValue([match]);
+    vi.mocked(getLatexResumeRecord).mockResolvedValue(matchedRecord);
+
+    const profile = await getProfile(false, "job-1");
+
+    expect(getJobById).toHaveBeenCalledWith("job-1");
+    expect(listResumeMatchesForJob).toHaveBeenCalledWith(job);
+    expect(getLatexResumeRecord).toHaveBeenCalledWith("rec-match");
+    expect(parseLatexToProfile).toHaveBeenCalledWith(mockFiles);
+    expect(profile).toEqual(mockProfile);
+  });
+
+  it("falls back to first record when job lookup returns null", async () => {
+    vi.mocked(getJobById).mockResolvedValue(null);
+    vi.mocked(listLatexResumeRecords).mockResolvedValue([mockSummary]);
+    vi.mocked(getLatexResumeRecord).mockResolvedValue(mockRecord);
+
+    const profile = await getProfile(false, "job-1");
+
+    expect(getLatexResumeRecord).toHaveBeenCalledWith("rec-1");
+    expect(profile).toEqual(mockProfile);
   });
 });

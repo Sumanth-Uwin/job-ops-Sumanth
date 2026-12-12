@@ -33,8 +33,8 @@ function sourceBaseUrl(source: JobSource): string {
 const SOURCE_CYCLE: JobSource[] = [
   "linkedin",
   "indeed",
-  "gradcracker",
-  "ukvisajobs",
+  "glassdoor",
+  "adzuna",
   "manual",
 ];
 

@@ -1,9 +1,11 @@
 import {
+  Building2,
   Columns3,
   Home,
   Inbox,
   LayoutDashboard,
   Link2,
+  Search,
   Settings,
   Shield,
 } from "lucide-react";
@@ -42,6 +44,18 @@ export const NAV_LINKS: NavLink[] = [
     activePaths: ["/tracer-links"],
   },
   { to: "/visa-sponsors", label: "Visa Sponsors", icon: Shield },
+  {
+    to: "/companies",
+    label: "Companies",
+    icon: Building2,
+    activePaths: ["/companies"],
+  },
+  {
+    to: "/saved-searches",
+    label: "Saved Searches",
+    icon: Search,
+    activePaths: ["/saved-searches"],
+  },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 

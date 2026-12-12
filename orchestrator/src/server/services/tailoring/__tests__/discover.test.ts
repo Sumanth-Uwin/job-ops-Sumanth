@@ -29,8 +29,12 @@ describe("discoverExperiences", () => {
       experience: {
         items: [
           {
+            id: "e1",
             company: "TechCorp",
             position: "Senior Engineer",
+            location: "",
+            date: "",
+            visible: true,
             summary: "- Led backend services\n- Managed team",
           },
         ],

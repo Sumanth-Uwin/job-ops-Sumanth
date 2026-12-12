@@ -1,99 +1,161 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { generateFinalPdf } from "./pipeline/orchestrator";
-import * as jobsRepo from "./repositories/jobs";
-import * as pdfService from "./services/pdf";
+import type { Server } from "node:http";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startServer, stopServer } from "./api/routes/test-utils";
 
-// Mock dependencies
-vi.mock("./repositories/jobs");
-vi.mock("./services/pdf");
+/**
+ * End-to-end tailoring flow through POST /api/jobs/:id/generate-pdf: manual
+ * overrides saved via PATCH must be what reaches PDF generation.
+ */
+describe.sequential("Tailoring Flow (generate-pdf)", () => {
+  let server: Server;
+  let baseUrl: string;
+  let closeDb: () => void;
+  let tempDir: string;
 
-describe.skip("Tailoring Flow", () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
+  const manualSkills = [
+    { name: "Frontend", keywords: ["React", "TypeScript"] },
+    { name: "Testing", keywords: ["Vitest"] },
+  ];
+  const manualExperience = [
+    { company: "Acme", position: "Engineer", summary: "Built things" },
+  ];
+
+  beforeEach(async () => {
+    ({ server, baseUrl, closeDb, tempDir } = await startServer());
   });
 
-  it("should use manual overrides (tailoring) when generating PDF", async () => {
-    // 1. Setup: A job exists with manual tailoring applied (e.g. via the UI)
-    // This simulates a job where the user has edited the summary and projects
-    const tailoredJob = {
-      id: "job-tailored-123",
+  afterEach(async () => {
+    await stopServer({ server, closeDb, tempDir });
+  });
+
+  async function createJob(suffix: string) {
+    const { createJob } = await import("@server/repositories/jobs");
+    return createJob({
+      source: "manual",
+      title: "Senior TypeScript Developer",
+      employer: "Example Co",
+      jobUrl: `https://example.com/job/tailoring-${suffix}`,
       jobDescription: "Senior TypeScript Developer",
-      status: "discovered",
-      // Manual overrides:
-      tailoredSummary:
-        "This is a manually edited summary specifically for this job.",
-      tailoredHeadline: "Manually Edited Headline",
-      tailoredSkills: JSON.stringify(["React", "TypeScript", "Vitest"]),
-      selectedProjectIds: "project-a,project-c", // User selected specific projects
-    };
-
-    // Mock getting the job
-    vi.mocked(jobsRepo.getJobById).mockResolvedValue(tailoredJob as any);
-
-    // Mock successful PDF generation
-    vi.mocked(pdfService.generatePdf).mockResolvedValue({
-      success: true,
-      pdfPath: "generated/path/resume.pdf",
     });
+  }
 
-    // 2. Action: Trigger the PDF generation
-    // (This would be called when the user clicks "Generate PDF")
-    const result = await generateFinalPdf("job-tailored-123");
+  async function applyManualOverrides(jobId: string) {
+    const res = await fetch(`${baseUrl}/api/jobs/${jobId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tailoredSummary: "Manually edited summary for this job.",
+        tailoredHeadline: "Manually Edited Headline",
+        tailoredSkills: JSON.stringify(manualSkills),
+        tailoredExperience: JSON.stringify(manualExperience),
+        selectedProjectIds: "project-a,project-c",
+      }),
+    });
+    expect(res.status).toBe(200);
+  }
 
-    // 3. Assertion: The operation was successful
-    expect(result.success).toBe(true);
+  it("passes manual summary/headline/skills overrides to PDF generation", async () => {
+    const { summarizeJob } = await import("@server/pipeline/index");
+    const { generatePdf } = await import("@server/services/pdf");
+    const job = await createJob("manual");
+    await applyManualOverrides(job.id);
 
-    // 4. Critical Assertion: The PDF service was called with the MANUALLY EDITED values
-    // This verifies that the user's edits are respected and not overwritten by AI defaults
-    expect(pdfService.generatePdf).toHaveBeenCalledTimes(1);
-    expect(pdfService.generatePdf).toHaveBeenCalledWith(
-      "job-tailored-123",
-      expect.objectContaining({
-        summary: "This is a manually edited summary specifically for this job.",
+    const res = await fetch(`${baseUrl}/api/jobs/${job.id}/generate-pdf`, {
+      method: "POST",
+    });
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.data.pdfPath).toBe("test.pdf");
+    // Existing tailoring must not be overwritten by a fresh LLM run.
+    expect(vi.mocked(summarizeJob)).not.toHaveBeenCalled();
+    expect(vi.mocked(generatePdf)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(generatePdf)).toHaveBeenCalledWith(
+      job.id,
+      {
+        summary: "Manually edited summary for this job.",
         headline: "Manually Edited Headline",
-        skills: ["React", "TypeScript", "Vitest"],
-      }),
-      "Senior TypeScript Developer", // Original JD
-      undefined, // Deprecated profile path
-      "project-a,project-c", // The manually selected projects
-      expect.objectContaining({
-        requestOrigin: null,
-        tracerLinksEnabled: undefined,
-      }),
+        skills: manualSkills,
+        experience: manualExperience,
+      },
+      "Senior TypeScript Developer",
+      undefined,
+      "project-a,project-c",
+      expect.objectContaining({ tracerLinksEnabled: false }),
     );
   });
 
-  it("should fall back to defaults if no tailoring is present", async () => {
-    // Setup: A job with no overrides
-    const rawJob = {
-      id: "job-raw-456",
-      jobDescription: "Junior Java Developer",
-      status: "discovered",
-      // No tailored fields
-    };
+  it("tailors first when the job has no tailored content", async () => {
+    const { summarizeJob } = await import("@server/pipeline/index");
+    const { generatePdf } = await import("@server/services/pdf");
+    const job = await createJob("untailored");
 
-    vi.mocked(jobsRepo.getJobById).mockResolvedValue(rawJob as any);
-    vi.mocked(pdfService.generatePdf).mockResolvedValue({
-      success: true,
-      pdfPath: "path.pdf",
+    const res = await fetch(`${baseUrl}/api/jobs/${job.id}/generate-pdf`, {
+      method: "POST",
     });
 
-    await generateFinalPdf("job-raw-456");
+    expect(res.status).toBe(200);
+    expect(vi.mocked(summarizeJob)).toHaveBeenCalledWith(job.id, {
+      force: true,
+    });
+    expect(vi.mocked(generatePdf)).toHaveBeenCalledTimes(1);
+  });
 
-    expect(pdfService.generatePdf).toHaveBeenCalledWith(
-      "job-raw-456",
-      expect.objectContaining({
-        summary: "", // Empty if not tailored
-        headline: "",
-        skills: [],
-      }),
-      "Junior Java Developer",
-      undefined, // Deprecated profile path
-      undefined, // No projects selected
-      expect.objectContaining({
-        requestOrigin: null,
-        tracerLinksEnabled: undefined,
-      }),
+  it("clears cached tailoring (to null) before a forced re-tailor", async () => {
+    const { summarizeJob } = await import("@server/pipeline/index");
+    const { getJobById } = await import("@server/repositories/jobs");
+    const job = await createJob("force");
+    await applyManualOverrides(job.id);
+
+    let stateSeenByTailor: Awaited<ReturnType<typeof getJobById>> = null;
+    vi.mocked(summarizeJob).mockImplementationOnce(async (jobId: string) => {
+      stateSeenByTailor = await getJobById(jobId);
+      return { success: true };
+    });
+
+    const res = await fetch(
+      `${baseUrl}/api/jobs/${job.id}/generate-pdf?force=true`,
+      { method: "POST" },
     );
+
+    expect(res.status).toBe(200);
+    expect(vi.mocked(summarizeJob)).toHaveBeenCalledTimes(1);
+    expect(stateSeenByTailor).toMatchObject({
+      tailoredSummary: null,
+      tailoredHeadline: null,
+      tailoredSkills: null,
+      tailoredExperience: null,
+    });
+  });
+
+  it("returns a sanitized error when tailoring fails", async () => {
+    const { summarizeJob } = await import("@server/pipeline/index");
+    const { generatePdf } = await import("@server/services/pdf");
+    const job = await createJob("tailor-fails");
+    vi.mocked(summarizeJob).mockResolvedValueOnce({
+      success: false,
+      error: "upstream said: secret-ish provider body",
+    });
+
+    const res = await fetch(`${baseUrl}/api/jobs/${job.id}/generate-pdf`, {
+      method: "POST",
+    });
+    const body = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("INTERNAL_ERROR");
+    expect(body.error.message).not.toContain("secret-ish");
+    expect(vi.mocked(generatePdf)).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 for an unknown job", async () => {
+    const res = await fetch(`${baseUrl}/api/jobs/missing-job/generate-pdf`, {
+      method: "POST",
+    });
+    const body = await res.json();
+    expect(res.status).toBe(404);
+    expect(body.error.code).toBe("NOT_FOUND");
   });
 });

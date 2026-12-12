@@ -37,6 +37,7 @@ const makeJob = (overrides: Partial<JobListItem>): JobListItem => ({
   status: "in_progress",
   outcome: null,
   closedAt: null,
+  experiencePriority: null,
   suitabilityScore: null,
   sponsorMatchScore: null,
   recommendedResumeId: null,

@@ -8,6 +8,10 @@ FROM node:22-slim AS runtime-base
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NODE_ENV=production
 ENV PORT=3001
+# The server defaults to 127.0.0.1; inside the container it must listen on all
+# interfaces so the published port works. Restrict exposure via the host port
+# binding instead (see docker-compose.yml).
+ENV HOST=0.0.0.0
 ENV PYTHON_PATH=/usr/bin/python3
 ENV DATA_DIR=/app/data
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -51,12 +55,17 @@ COPY package*.json ./
 COPY docs-site/package*.json ./docs-site/
 COPY shared/package*.json ./shared/
 COPY orchestrator/package*.json ./orchestrator/
+# Only extractors with a package.json are npm workspaces; the rest are plain
+# source directories copied below.
 COPY extractors/adzuna/package*.json ./extractors/adzuna/
+COPY extractors/ats-boards/package*.json ./extractors/ats-boards/
+COPY extractors/firecrawl-careers/package*.json ./extractors/firecrawl-careers/
+COPY extractors/glassdoor/package*.json ./extractors/glassdoor/
 COPY extractors/hiringcafe/package*.json ./extractors/hiringcafe/
-COPY extractors/gradcracker/package*.json ./extractors/gradcracker/
+COPY extractors/icims/package*.json ./extractors/icims/
 COPY extractors/startupjobs/package*.json ./extractors/startupjobs/
+COPY extractors/workday/package*.json ./extractors/workday/
 COPY extractors/workingnomads/package*.json ./extractors/workingnomads/
-COPY extractors/ukvisajobs/package*.json ./extractors/ukvisajobs/
 
 # Install Node dependencies with npm cache (dev deps needed for build).
 RUN --mount=type=cache,target=/root/.npm \
@@ -73,12 +82,20 @@ COPY docs-site ./docs-site
 COPY orchestrator ./orchestrator
 COPY visa-sponsor-providers ./visa-sponsor-providers
 COPY extractors/adzuna ./extractors/adzuna
+COPY extractors/ats-boards ./extractors/ats-boards
+COPY extractors/avature ./extractors/avature
+COPY extractors/bofa ./extractors/bofa
+COPY extractors/firecrawl-careers ./extractors/firecrawl-careers
+COPY extractors/glassdoor ./extractors/glassdoor
 COPY extractors/hiringcafe ./extractors/hiringcafe
-COPY extractors/gradcracker ./extractors/gradcracker
+COPY extractors/icims ./extractors/icims
 COPY extractors/jobspy ./extractors/jobspy
+COPY extractors/phenom ./extractors/phenom
 COPY extractors/startupjobs ./extractors/startupjobs
+COPY extractors/successfactors ./extractors/successfactors
+COPY extractors/talentbrew ./extractors/talentbrew
+COPY extractors/workday ./extractors/workday
 COPY extractors/workingnomads ./extractors/workingnomads
-COPY extractors/ukvisajobs ./extractors/ukvisajobs
 
 # ============================================================================
 # PARALLEL BUILD STAGES
@@ -103,12 +120,17 @@ COPY package*.json ./
 COPY docs-site/package*.json ./docs-site/
 COPY shared/package*.json ./shared/
 COPY orchestrator/package*.json ./orchestrator/
+# Only extractors with a package.json are npm workspaces; the rest are plain
+# source directories copied below.
 COPY extractors/adzuna/package*.json ./extractors/adzuna/
+COPY extractors/ats-boards/package*.json ./extractors/ats-boards/
+COPY extractors/firecrawl-careers/package*.json ./extractors/firecrawl-careers/
+COPY extractors/glassdoor/package*.json ./extractors/glassdoor/
 COPY extractors/hiringcafe/package*.json ./extractors/hiringcafe/
-COPY extractors/gradcracker/package*.json ./extractors/gradcracker/
+COPY extractors/icims/package*.json ./extractors/icims/
 COPY extractors/startupjobs/package*.json ./extractors/startupjobs/
+COPY extractors/workday/package*.json ./extractors/workday/
 COPY extractors/workingnomads/package*.json ./extractors/workingnomads/
-COPY extractors/ukvisajobs/package*.json ./extractors/ukvisajobs/
 
 # Install production Node dependencies only.
 RUN --mount=type=cache,target=/root/.npm \
@@ -146,7 +168,8 @@ FROM runtime-node-deps AS production
 COPY --from=tectonic /usr/local/bin/tectonic /usr/local/bin/tectonic
 COPY --from=python-deps /usr/local/lib/python3.11/dist-packages /usr/local/lib/python3.11/dist-packages
 COPY --from=python-deps /ms-playwright /ms-playwright
-COPY --from=node-deps /root/.cache/camoufox /root/.cache/camoufox
+# The app runs as the non-root "node" user, so Camoufox lives in its cache dir.
+COPY --from=node-deps --chown=node:node /root/.cache/camoufox /home/node/.cache/camoufox
 
 # Copy built assets and runtime source code.
 COPY --from=client-build /app/orchestrator/dist ./orchestrator/dist
@@ -155,15 +178,34 @@ COPY shared ./shared
 COPY orchestrator ./orchestrator
 COPY visa-sponsor-providers ./visa-sponsor-providers
 COPY extractors/adzuna ./extractors/adzuna
+COPY extractors/ats-boards ./extractors/ats-boards
+COPY extractors/avature ./extractors/avature
+COPY extractors/bofa ./extractors/bofa
+COPY extractors/firecrawl-careers ./extractors/firecrawl-careers
+COPY extractors/glassdoor ./extractors/glassdoor
 COPY extractors/hiringcafe ./extractors/hiringcafe
-COPY extractors/gradcracker ./extractors/gradcracker
+COPY extractors/icims ./extractors/icims
 COPY extractors/jobspy ./extractors/jobspy
+COPY extractors/phenom ./extractors/phenom
 COPY extractors/startupjobs ./extractors/startupjobs
+COPY extractors/successfactors ./extractors/successfactors
+COPY extractors/talentbrew ./extractors/talentbrew
+COPY extractors/workday ./extractors/workday
 COPY extractors/workingnomads ./extractors/workingnomads
-COPY extractors/ukvisajobs ./extractors/ukvisajobs
 
-# Create data directory.
-RUN mkdir -p /app/data/pdfs
+# Create writable runtime paths for the non-root user: the data directory,
+# server logs (written relative to the orchestrator cwd), and each extractor's
+# storage/ scratch directory (dataset output and JobSpy imports).
+RUN set -eux; \
+    mkdir -p /app/data/pdfs /app/orchestrator/logs; \
+    chown -R node:node /app/data /app/orchestrator/logs; \
+    for dir in /app/extractors/*/; do \
+        mkdir -p "${dir}storage"; \
+        chown node:node "${dir}"; \
+        chown -R node:node "${dir}storage"; \
+    done
+
+USER node
 
 EXPOSE 3001
 

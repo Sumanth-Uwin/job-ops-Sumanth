@@ -1,12 +1,20 @@
 /**
  * Generates a tailored cover letter PDF using the LaTeX + tectonic approach:
- * 1. Read main.tex from the career-ops cover letter zip
+ * 1. Read main.tex from the cover letter template zip
  * 2. Claude tailors it for the specific job (company, role, JD keywords)
- * 3. Compile with tectonic.exe
+ * 3. Compile with tectonic
  * 4. Save to data/pdfs/cover-letter_{jobId}.pdf
+ *
+ * Configuration:
+ * - COVER_LETTER_TEMPLATE_ZIP: path to a zip containing main.tex. Defaults to
+ *   <DATA_DIR>/cover-letter-template.zip, then (legacy) the first
+ *   "*cover*letter*.zip" in the sibling career-ops checkout.
+ * - TECTONIC_PATH: tectonic executable. Defaults to `tectonic` on PATH, then
+ *   (legacy) career-ops/tectonic.exe if it exists.
  */
 
 import { execFile } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -14,15 +22,21 @@ import { logger } from "@infra/logger";
 import { getDataDir } from "@server/config/dataDir";
 import { getSetting } from "@server/repositories/settings";
 import type { Job } from "@shared/types";
+import { resolveTectonicBinary } from "./resume-renderer/tectonic-binary";
 
 const execFileAsync = promisify(execFile);
 
-const CAREER_OPS_DIR = join(process.cwd(), "..", "..", "..", "careerops", "career-ops");
-const COVER_LETTER_ZIP = join(
-  CAREER_OPS_DIR,
-  "JSB_Sumanth_Pabba___Cover_letter___Full_Stack_Developer__Copy_.zip",
+// Legacy local layout (sibling career-ops checkout). Only used as a last-resort
+// fallback when it exists; configure via env vars instead.
+const LEGACY_CAREER_OPS_DIR = join(
+  process.cwd(),
+  "..",
+  "..",
+  "..",
+  "careerops",
+  "career-ops",
 );
-const TECTONIC_EXE = join(CAREER_OPS_DIR, "tectonic.exe");
+const COVER_LETTER_ZIP_PATTERN = /cover[\s_-]*letter.*\.zip$/i;
 const PDF_DIR = join(getDataDir(), "pdfs");
 const TMP_BASE = join(getDataDir(), "tmp");
 
@@ -33,14 +47,51 @@ export interface CoverLetterResult {
   error?: string;
 }
 
+export function resolveCoverLetterTemplateZip(
+  env: NodeJS.ProcessEnv = process.env,
+  legacyDir: string = LEGACY_CAREER_OPS_DIR,
+): string | null {
+  const fromEnv = env.COVER_LETTER_TEMPLATE_ZIP?.trim();
+  if (fromEnv) return fromEnv;
+
+  const inDataDir = join(getDataDir(), "cover-letter-template.zip");
+  if (existsSync(inDataDir)) return inDataDir;
+
+  try {
+    const match = readdirSync(legacyDir)
+      .filter((name) => COVER_LETTER_ZIP_PATTERN.test(name))
+      .sort()[0];
+    return match ? join(legacyDir, match) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveCoverLetterTectonicBinary(
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  return resolveTectonicBinary({
+    env,
+    fallbacks: [join(LEGACY_CAREER_OPS_DIR, "tectonic.exe")],
+  });
+}
+
 async function readCoverLetterTemplate(): Promise<string> {
+  const templateZip = resolveCoverLetterTemplateZip();
+  if (!templateZip) {
+    throw new Error(
+      "Cover letter template not found. Set COVER_LETTER_TEMPLATE_ZIP or place cover-letter-template.zip in the data directory.",
+    );
+  }
   const { createRequire } = await import("node:module");
   const require = createRequire(import.meta.url);
-  const AdmZip = require("adm-zip") as new (path: string) => {
+  const AdmZip = require("adm-zip") as new (
+    path: string,
+  ) => {
     getEntry(name: string): unknown;
     readAsText(entry: unknown): string;
   };
-  const zip = new AdmZip(COVER_LETTER_ZIP);
+  const zip = new AdmZip(templateZip);
   const entry = zip.getEntry("main.tex");
   if (!entry) throw new Error("main.tex not found in cover letter zip");
   return zip.readAsText(entry);
@@ -59,10 +110,15 @@ async function callLlm(prompt: string, jobId: string): Promise<string> {
     (await getSetting("llmBaseUrl")) ||
     "https://api.anthropic.com";
   const baseUrl = (rawBaseUrl as string).replace(/\/+$/, "");
-  const provider = process.env.LLM_PROVIDER || (await getSetting("llmProvider")) || "anthropic";
+  const provider =
+    process.env.LLM_PROVIDER ||
+    (await getSetting("llmProvider")) ||
+    "anthropic";
   const model = (await getSetting("model")) || "claude-haiku-4-5-20251001";
 
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
   if (provider === "anthropic") {
     headers["x-api-key"] = apiKey as string;
     headers["anthropic-version"] = "2023-06-01";
@@ -105,7 +161,9 @@ function extractLatex(text: string): string | null {
   return null;
 }
 
-export async function generateCoverLetterTectonic(job: Job): Promise<CoverLetterResult> {
+export async function generateCoverLetterTectonic(
+  job: Job,
+): Promise<CoverLetterResult> {
   await mkdir(PDF_DIR, { recursive: true });
   await mkdir(TMP_BASE, { recursive: true });
 
@@ -114,7 +172,10 @@ export async function generateCoverLetterTectonic(job: Job): Promise<CoverLetter
     template = await readCoverLetterTemplate();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { success: false, error: `Failed to read cover letter template: ${msg}` };
+    return {
+      success: false,
+      error: `Failed to read cover letter template: ${msg}`,
+    };
   }
 
   const jobDescription = (job.jobDescription ?? "").slice(0, 2000);
@@ -122,7 +183,13 @@ export async function generateCoverLetterTectonic(job: Job): Promise<CoverLetter
   let tailored: string;
   try {
     const raw = await callLlm(
-      buildPrompt({ template, company: job.employer, role: job.title, location: job.location ?? "", jobDescription }),
+      buildPrompt({
+        template,
+        company: job.employer,
+        role: job.title,
+        location: job.location ?? "",
+        jobDescription,
+      }),
       job.id,
     );
     tailored = extractLatex(raw) ?? template;
@@ -137,7 +204,7 @@ export async function generateCoverLetterTectonic(job: Job): Promise<CoverLetter
   try {
     await writeFile(join(tmpDir, "main.tex"), tailored, "utf8");
 
-    await execFileAsync(TECTONIC_EXE, ["main.tex"], {
+    await execFileAsync(resolveCoverLetterTectonicBinary(), ["main.tex"], {
       timeout: 120_000,
       cwd: tmpDir,
     });
@@ -147,7 +214,11 @@ export async function generateCoverLetterTectonic(job: Job): Promise<CoverLetter
     const { copyFile } = await import("node:fs/promises");
     await copyFile(compiledPdf, outputPdf);
 
-    logger.info("Cover letter PDF generated", { jobId: job.id, company: job.employer, outputPdf });
+    logger.info("Cover letter PDF generated", {
+      jobId: job.id,
+      company: job.employer,
+      outputPdf,
+    });
     return {
       success: true,
       pdfPath: outputPdf,
@@ -155,7 +226,10 @@ export async function generateCoverLetterTectonic(job: Job): Promise<CoverLetter
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    logger.error("Cover letter tectonic compile failed", { jobId: job.id, error: msg });
+    logger.error("Cover letter tectonic compile failed", {
+      jobId: job.id,
+      error: msg,
+    });
     return { success: false, error: `Compile failed: ${msg}` };
   } finally {
     await rm(tmpDir, { recursive: true, force: true });

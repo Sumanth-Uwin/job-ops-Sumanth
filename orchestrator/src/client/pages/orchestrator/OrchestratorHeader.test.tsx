@@ -21,6 +21,14 @@ vi.mock("@/components/ui/sheet", () => ({
   ),
 }));
 
+vi.mock("./ScoreAllControl", () => ({
+  ScoreAllControl: ({ isPipelineRunning }: { isPipelineRunning: boolean }) => (
+    <button type="button" disabled={isPipelineRunning}>
+      Score all
+    </button>
+  ),
+}));
+
 const renderHeader = (
   overrides: Partial<React.ComponentProps<typeof OrchestratorHeader>> = {},
 ) => {
@@ -29,7 +37,7 @@ const renderHeader = (
     onNavOpenChange: vi.fn(),
     isPipelineRunning: false,
     isCancelling: false,
-    pipelineSources: ["gradcracker"],
+    pipelineSources: ["linkedin"],
     onOpenAutomaticRun: vi.fn(),
     onCancelPipeline: vi.fn(),
     ...overrides,
@@ -63,5 +71,25 @@ describe("OrchestratorHeader", () => {
     const { props } = renderHeader({ isPipelineRunning: true });
     fireEvent.click(screen.getByRole("button", { name: /cancel run/i }));
     expect(props.onCancelPipeline).toHaveBeenCalled();
+  });
+
+  it("renders the score all control, disabled while the pipeline runs", () => {
+    const { rerender } = renderHeader();
+    expect(screen.getByRole("button", { name: /score all/i })).toBeEnabled();
+
+    rerender(
+      <MemoryRouter>
+        <OrchestratorHeader
+          navOpen={false}
+          onNavOpenChange={vi.fn()}
+          isPipelineRunning
+          isCancelling={false}
+          pipelineSources={["linkedin"]}
+          onOpenAutomaticRun={vi.fn()}
+          onCancelPipeline={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: /score all/i })).toBeDisabled();
   });
 });

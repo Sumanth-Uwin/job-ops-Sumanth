@@ -17,7 +17,7 @@ export function resumeProjectsEqual(
 }
 
 export const formatSecretHint = (hint: string | null) =>
-  hint ? `${hint}********` : "Not set";
+  hint ? hint : "Not set";
 
 export const LLM_PROVIDERS = [
   "anthropic",

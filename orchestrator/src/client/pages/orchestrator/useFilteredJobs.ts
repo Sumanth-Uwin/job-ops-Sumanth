@@ -1,4 +1,4 @@
-import type { JobListItem, JobSource } from "@shared/types";
+import type { JobListItem, JobSource, JobStatus } from "@shared/types";
 import { useMemo } from "react";
 import type {
   FilterTab,
@@ -13,6 +13,18 @@ const getSponsorCategory = (score: number | null): SponsorFilter => {
   if (score >= 95) return "confirmed";
   if (score >= 80) return "potential";
   return "not_found";
+};
+
+/**
+ * Statuses fetched from the server for each feed tab. Must stay in sync with
+ * the tab filtering below; an empty list means every status. All tabs also
+ * exclude closed jobs (closedAt set).
+ */
+export const TAB_FEED_STATUSES: Record<FilterTab, JobStatus[]> = {
+  ready: ["ready", "processing"],
+  discovered: ["discovered", "processing"],
+  applied: ["applied"],
+  all: [],
 };
 
 export const useFilteredJobs = (

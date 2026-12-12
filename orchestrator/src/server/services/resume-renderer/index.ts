@@ -1,4 +1,4 @@
-import type { PreparedRxResumePdfPayload } from "@server/services/rxresume";
+import type { PreparedRxResumePdfPayload } from "./types";
 import { renderLatexPdf } from "./latex";
 import { normalizePreparedResumeToLatexDocument } from "./normalize";
 

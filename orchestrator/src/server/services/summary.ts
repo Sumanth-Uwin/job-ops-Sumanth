@@ -27,6 +27,9 @@ export interface TailoredData {
   headline: string;
   skills: Array<{ name: string; keywords: string[] }>;
   experience?: Array<{ company: string; position: string; summary: string }>;
+  projects?: Array<{ name: string; description: string; summary: string }>;
+  education?: Array<{ institution: string; area: string; studyType: string; date: string; summary: string }>;
+  certifications?: Array<{ name: string; issuer: string; date: string; summary: string }>;
 }
 
 export interface TailoringResult {
@@ -83,6 +86,54 @@ const TAILORING_SCHEMA: JsonSchemaDefinition = {
             }
           },
           required: ["company", "position", "summary"],
+          additionalProperties: false
+        }
+      },
+      projects: {
+        type: "array",
+        description: "Projects from the profile, optionally reframed to highlight JD relevance",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            description: { type: "string" },
+            summary: {
+              type: "string",
+              description: "1-2 sentences explaining relevance to the job"
+            }
+          },
+          required: ["name", "description", "summary"],
+          additionalProperties: false
+        }
+      },
+      education: {
+        type: "array",
+        description: "Education entries from the profile",
+        items: {
+          type: "object",
+          properties: {
+            institution: { type: "string" },
+            area: { type: "string" },
+            studyType: { type: "string" },
+            date: { type: "string" },
+            summary: { type: "string" }
+          },
+          required: ["institution", "area", "studyType", "date", "summary"],
+          additionalProperties: false
+        }
+      },
+      certifications: {
+        type: "array",
+        description: "Certifications from the profile",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string" },
+            issuer: { type: "string" },
+            date: { type: "string" },
+            summary: { type: "string" }
+          },
+          required: ["name", "issuer", "date", "summary"],
           additionalProperties: false
         }
       }
@@ -279,13 +330,16 @@ export async function generateTailoring(
     };
   }
 
-  const { summary, headline, skills, experience } = result.data;
+  const { summary, headline, skills, experience, projects, education, certifications } = result.data;
 
   logger.info("LLM Call 2 (tailoring) succeeded", {
     hasHeadline: !!headline,
     hasSummary: !!summary,
     skillCategories: skills?.length ?? 0,
     experienceRolesReturned: experience?.length ?? 0,
+    projectsReturned: projects?.length ?? 0,
+    educationEntriesReturned: education?.length ?? 0,
+    certificationsReturned: certifications?.length ?? 0,
     experienceRoles: experience?.map((e) => ({
       company: e.company,
       position: e.position,
@@ -308,6 +362,9 @@ export async function generateTailoring(
       headline: sanitizeText(headline || ""),
       skills: skills || [],
       experience: experience || [],
+      projects: projects || [],
+      education: education || [],
+      certifications: certifications || [],
     },
   };
 }
@@ -367,6 +424,19 @@ async function buildTailoringPrompt(
       company: e.company,
       position: e.position,
       summary: e.summary,
+    })),
+    education: (profile.sections?.education as any)?.items?.map((e: any) => ({
+      institution: e.institution,
+      area: e.area,
+      studyType: e.studyType,
+      date: e.date,
+      summary: e.summary,
+    })),
+    certifications: (profile.sections?.certifications as any)?.items?.map((c: any) => ({
+      name: c.name,
+      issuer: c.issuer,
+      date: c.date,
+      summary: c.summary,
     })),
   };
 

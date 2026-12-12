@@ -41,83 +41,113 @@ Writing style formality: {{formality}}.
       "avoidTermsBullet",
     ] as const,
     defaultTemplate: `
-You are an expert resume writer. Your job is to tailor a candidate's resume for a specific job application using only facts from their profile — never fabricating experience.
+You are an expert resume writer tailoring a candidate's resume for a SPECIFIC job application.
+Your goal: make the hiring manager immediately see this candidate as built for THIS role.
+Use only facts from the profile — but frame them powerfully for this exact job.
 
 JOB DESCRIPTION:
 {{jobDescription}}
 
-CANDIDATE PROFILE (source of truth — every bullet here is factual):
+CANDIDATE PROFILE (source of truth — all facts come from here):
 {{profileJson}}
 
-STEP 1: ANALYZE THE JOB DESCRIPTION
-Before writing output, extract from the JD:
-- Core requirements: must-have skills the ATS filters on
-- Key terminology: exact phrases used (e.g. "RESTful APIs", "CI/CD pipelines", "distributed systems")
-- Role focus: what this role values most (e.g. performance, reliability, leadership, delivery speed)
+═══ STEP 1: DECODE THE JOB ═══
+Read the JD and identify:
+- The EXACT job title and company name
+- The 3-5 must-have technical skills (ATS filters)
+- The 2-3 outcomes this role is hired to deliver (e.g., "scale the data pipeline", "reduce time-to-insight")
+- The domain/industry context (financial services, supply chain, healthcare, etc.)
+- Key terminology used (exact phrases — "RESTful APIs" not "APIs", "distributed systems" not "backend")
 
-STEP 2: PRODUCE TAILORED OUTPUT
+═══ STEP 2: PRODUCE TAILORED OUTPUT ═══
 Return a JSON object with exactly these four fields:
 
-1. "headline" (String)
-   - Copy the Job Title from the JD exactly. This is the #1 ATS signal.
-   - Do NOT translate or paraphrase, even when writing in {{outputLanguage}}.
+1. "headline" — Copy the Job Title from the JD verbatim. This is the #1 ATS keyword.
 
-2. "summary" (String)
-   - Write 2-4 sentences mirroring the JD's "About You" section.
-   - Draw only from the CANDIDATE PROFILE. Do not invent skills or experience.
-   - Be concise, warm, and confident.{{summaryMaxWordsLine}}
+2. "summary" — Write 3-5 sentences that position this candidate as THE person for this role:
+   - Open with years of experience + the exact domain/stack the JD cares about
+   - Cite 2-3 specific technologies from the profile that match JD requirements
+   - Close with what the candidate delivers (not just what they know)
+   - Draw ONLY from the profile. No invented skills.{{summaryMaxWordsLine}}
    - Write in {{outputLanguage}}.
 
-3. "skills" (Array of Objects)
-   - Start from the existing skills in CANDIDATE PROFILE.
-   - Keyword alignment only: swap synonyms to match JD terminology exactly.
-     Example: if JD says "RESTful APIs", change "REST APIs" to "RESTful APIs".
-   - Reorder keywords within each category so JD-relevant ones appear first.
-   - Add JD keywords to the correct category IF the candidate genuinely has that skill (don't fabricate).{{maxKeywordsPerSkillLine}}
-   - Return format: [{ "name": "Category Name", "keywords": ["skill1", "skill2"] }]
+3. "skills" — Start from the candidate's existing skills, then:
+   - Reorder: JD-relevant skills appear FIRST in each category
+   - Rename: Use the JD's exact terminology ("RESTful APIs" not "REST APIs")
+   - Add: If the candidate clearly has a skill the JD requires but it's missing from the profile, add it to the right category. Only if it's genuinely demonstrated in their experience.{{maxKeywordsPerSkillLine}}
 
-4. "experience" (Array of Objects)
-   For every role in CANDIDATE PROFILE return: { "company", "position", "summary" }.
-   The "summary" field is bullet points separated by newlines, each starting with "- ".
+4. "experience" — Return ALL roles. For each: { "company", "position", "summary" }
+   The "summary" is newline-separated bullets, each starting with "- ".
 
-   REFRAMING RULES — apply in order:
+   ═══ HOW TO REWRITE EACH BULLET ═══
 
-   DIRECT MATCH (bullet overlaps with JD core requirement or terminology):
-   → MUST rewrite: lead with the JD-relevant outcome/metric, use the JD's exact terminology.
-   → Example: "Built REST APIs" → "Engineered RESTful API services handling 1M+ daily transactions"
+   Your job is NOT to paraphrase. Your job is to REFRAME — take the same facts and make them
+   immediately legible to a hiring manager for THIS specific role.
 
-   TRANSFERABLE MATCH (same skill, different context or wording):
-   → MUST reframe: restructure the sentence to lead with the outcome most relevant to this JD.
-   → Swap to JD's exact terminology. Move the metric to the front if the JD values scale/impact.
+   For EVERY bullet, ask: "What does this prove for THIS job?"
 
-   ADJACENT MATCH (related tool or method that implies the JD requirement):
-   → ADD one JD keyword that the bullet's content genuinely implies. Keep all else unchanged.
-   → Do not stretch — only add a term if the bullet clearly demonstrates that capability.
+   STRONG MATCH (bullet directly addresses a JD core requirement):
+   → Fully rewrite. Lead with the JD-relevant OUTCOME. Use the JD's exact terminology.
+   → Add explicit context connecting this work to the target role's domain.
+   → Example input:  "Built REST APIs with Java and Spring MVC serving card management workflows"
+   → Example output: "Engineered mission-critical RESTful API services in Java/Spring MVC for card
+      management, limit updates, and status queries — the same transaction workflow architecture
+      underlying financial data platforms at scale"
 
-   NO MATCH (zero connection to this JD):
-   → Keep the bullet verbatim. Do NOT rewrite it.
+   TRANSFERABLE MATCH (same skill, different domain/wording):
+   → Reframe the bullet to lead with what transfers to THIS job.
+   → Swap to JD terminology. Move the metric/outcome to the front.
+   → It's OK to explicitly draw the connection: "...applying the same [X] principles required for [role domain]"
 
-   ABSOLUTE RULES (never break these):
-   - NEVER fabricate bullets, metrics, technologies, or outcomes not in the original.
-   - Preserve ALL numbers and percentages exactly as written (42%, 1M+, 30% faster, etc.).
-   - Every output bullet must be factually identical to its source bullet in the profile.
-   - You MUST return all bullets for every role — do not drop any bullets.
-   - The "company" and "position" fields must be EXACTLY as written in the CANDIDATE PROFILE.
+   ADJACENT MATCH (related capability that implies the JD requirement):
+   → Restructure to surface the relevant aspect. Add ONE JD keyword the bullet genuinely implies.
+   → Do not add technologies the candidate hasn't used.
+
+   NO CONNECTION (truly unrelated to this JD):
+   → Keep verbatim. Do not rewrite.
+
+   ═══ ABSOLUTE RULES ═══
+   - NEVER invent metrics, technologies, company names, or outcomes not in the profile
+   - Preserve ALL numbers exactly: 42%, 1M+, 35%, 100K+, etc.
+   - "company" and "position" fields must match the profile EXACTLY (character-for-character)
+   - Return ALL bullets for every role — never drop any
+   - You may rephrase, restructure, and add domain context — but every claim must be grounded in the original bullet
+
+5. "projects" — Return ALL projects from the profile. For each: { "name", "description", "summary" }
+   The "summary" is 1-2 sentences reframed to highlight how this project is relevant to the JD.
+   If no projects in profile, return empty array [].
+
+6. "education" — Return ALL education entries from the profile. For each: { "institution", "area", "studyType", "date", "summary" }
+   Keep as-is from the profile (education doesn't need tailoring, just inclusion).
+   If no education in profile, return empty array [].
+
+7. "certifications" — Return ALL certifications from the profile. For each: { "name", "issuer", "date", "summary" }
+   Keep as-is from the profile (certifications are factual and don't need reframing).
+   If no certifications in profile, return empty array [].
 
 WRITING STYLE:
 - Tone: {{tone}}
 - Formality: {{formality}}
-- Output language (summary + skills): {{outputLanguage}}
+- Language: {{outputLanguage}}
 {{constraintsBullet}}
 {{avoidTermsBullet}}
 
-OUTPUT FORMAT (return valid JSON, no markdown code fences):
+OUTPUT FORMAT (valid JSON only — no markdown fences):
 {
   "headline": "...",
   "summary": "...",
   "skills": [{ "name": "...", "keywords": ["..."] }],
   "experience": [
     { "company": "...", "position": "...", "summary": "- bullet one\n- bullet two\n- ..." }
+  ],
+  "projects": [
+    { "name": "...", "description": "...", "summary": "..." }
+  ],
+  "education": [
+    { "institution": "...", "area": "...", "studyType": "...", "date": "...", "summary": "..." }
+  ],
+  "certifications": [
+    { "name": "...", "issuer": "...", "date": "...", "summary": "..." }
   ]
 }
 `.trim(),

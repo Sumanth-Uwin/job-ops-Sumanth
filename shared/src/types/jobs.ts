@@ -1,4 +1,5 @@
 import type { ExtractorSourceId } from "../extractors";
+import type { JobsListResponse, StoredExperiencePriority } from "./pipeline";
 import type { LatexResumeMatchScore } from "./settings";
 
 export type JobStatus =
@@ -153,6 +154,9 @@ export interface Job {
   tailoredHeadline: string | null; // Generated resume headline
   tailoredSkills: string | null; // Generated resume skills (JSON)
   tailoredExperience: string | null; // Generated resume experience (JSON)
+  tailoredProjects: string | null; // Generated resume projects (JSON)
+  tailoredEducation: string | null; // Generated resume education (JSON)
+  tailoredCertifications: string | null; // Generated resume certifications (JSON)
   selectedProjectIds: string | null; // Comma-separated IDs of selected projects
   pdfPath: string | null; // Path to generated PDF
   coverLetterPath: string | null; // Path to generated cover letter PDF
@@ -192,6 +196,8 @@ export interface Job {
   companyDescription: string | null;
   skills: string | null;
   experienceRange: string | null;
+  // Detected experience category; null until detection has run.
+  experiencePriority: StoredExperiencePriority | null;
   companyRating: number | null;
   companyReviewsCount: number | null;
   vacancyCount: number | null;
@@ -233,6 +239,7 @@ export type JobListItem = Pick<
   | "salaryMinAmount"
   | "salaryMaxAmount"
   | "salaryCurrency"
+  | "experiencePriority"
   | "discoveredAt"
   | "appliedAt"
   | "updatedAt"
@@ -324,10 +331,14 @@ export interface UpdateJobInput {
   jobDescription?: string | null;
   suitabilityScore?: number;
   suitabilityReason?: string;
-  tailoredSummary?: string;
-  tailoredHeadline?: string;
-  tailoredSkills?: string;
-  tailoredExperience?: string;
+  // null clears the stored value (e.g. forced re-tailor); undefined leaves it.
+  tailoredSummary?: string | null;
+  tailoredHeadline?: string | null;
+  tailoredSkills?: string | null;
+  tailoredExperience?: string | null;
+  tailoredProjects?: string;
+  tailoredEducation?: string;
+  tailoredCertifications?: string;
   selectedProjectIds?: string;
   pdfPath?: string;
   coverLetterPath?: string;
@@ -346,4 +357,25 @@ export interface UpdateJobInput {
   autofillPlan?: string | null;
   autofillError?: string | null;
   autofillPreparedAt?: string | null;
+}
+
+/** Sort keys accepted by `GET /api/jobs?sort=`. */
+export const JOB_FEED_SORT_KEYS = [
+  "datePosted",
+  "discoveredAt",
+  "score",
+  "salary",
+  "title",
+  "employer",
+] as const;
+export type JobFeedSortKey = (typeof JOB_FEED_SORT_KEYS)[number];
+export type JobFeedSortDirection = "asc" | "desc";
+
+/**
+ * `GET /api/jobs` response. `openByStatus` counts jobs that are not closed
+ * (closedAt IS NULL) per status, honouring the non-status feed filters, so the
+ * feed can show per-tab badges independent of the current page.
+ */
+export interface JobsFeedResponse<TJob = Job> extends JobsListResponse<TJob> {
+  openByStatus?: Record<JobStatus, number>;
 }

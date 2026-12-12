@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { logger } from "@infra/logger";
 import { sanitizeUnknown } from "@infra/sanitize";
+import { resolveTectonicBinary as resolveTectonicBinaryFromEnv } from "./tectonic-binary";
 import type {
   LatexResumeContactItem,
   LatexResumeDocument,
@@ -42,22 +42,16 @@ const TECTONIC_TIMEOUT_MS = 120_000;
 const OUTPUT_FILENAME = "resume.pdf";
 
 function resolveTectonicBinary(): string {
-  const fromEnv = process.env.TECTONIC_BIN?.trim();
-  if (fromEnv) return fromEnv;
-
+  // TECTONIC_PATH / TECTONIC_BIN -> `tectonic` on PATH -> repo-local binary.
   const cwd = process.cwd();
-  const candidates =
+  const repoLocalCandidates =
     basename(cwd) === "orchestrator"
       ? [join(cwd, "..", "tectonic.exe"), join(cwd, "tectonic.exe")]
       : [join(cwd, "tectonic.exe"), join(cwd, "orchestrator", "tectonic.exe")];
 
-  for (const candidate of candidates.map((path) => resolve(path))) {
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  return "tectonic";
+  return resolveTectonicBinaryFromEnv({
+    fallbacks: repoLocalCandidates.map((path) => resolve(path)),
+  });
 }
 
 function normalizeText(value: string): string {
@@ -290,7 +284,7 @@ async function runTectonic(args: {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         reject(
           new Error(
-            `Tectonic binary not found. Install tectonic or set TECTONIC_BIN to the executable path.`,
+            `Tectonic binary not found. Install tectonic on PATH or set TECTONIC_PATH to the executable path.`,
           ),
         );
         return;

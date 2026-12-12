@@ -34,6 +34,8 @@ const renderFilters = (
       all: 6,
     },
     onOpenCommandBar: vi.fn(),
+    searchQuery: "",
+    onSearchQueryChange: vi.fn(),
     sourceFilter: "all" as const,
     onSourceFilterChange: vi.fn(),
     sponsorFilter: "all" as SponsorFilter,
@@ -44,6 +46,12 @@ const renderFilters = (
       max: null,
     },
     onSalaryFilterChange: vi.fn(),
+    locationFilter: "",
+    onLocationFilterChange: vi.fn(),
+    remoteTypeFilter: "all" as const,
+    onRemoteTypeFilterChange: vi.fn(),
+    datePostedFilter: "all" as const,
+    onDatePostedFilterChange: vi.fn(),
     sourcesWithJobs: ["gradcracker", "linkedin", "manual"] as JobSource[],
     sort: { key: "score", direction: "desc" } as JobSort,
     onSortChange: vi.fn(),
@@ -148,7 +156,7 @@ describe("OrchestratorFilters", () => {
 
   it("resets filters and only shows sources present in jobs", async () => {
     const { props } = renderFilters({
-      sourcesWithJobs: ["gradcracker", "manual"],
+      sourcesWithJobs: ["indeed", "manual"],
     });
 
     fireEvent.click(screen.getByRole("button", { name: /^filters/i }));
@@ -157,11 +165,108 @@ describe("OrchestratorFilters", () => {
       screen.queryByRole("button", { name: "LinkedIn" }),
     ).not.toBeInTheDocument();
     expect(
-      await screen.findByRole("button", { name: "Gradcracker" }),
+      await screen.findByRole("button", { name: "Indeed" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Manual" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     expect(props.onResetFilters).toHaveBeenCalled();
+  });
+
+  describe("experience filter", () => {
+    const experienceHandlers = () => ({
+      onExperienceFilterChange: vi.fn(),
+      onIncludeUnknownExperienceChange: vi.fn(),
+    });
+
+    it("toggles experience chips on and off", async () => {
+      const handlers = experienceHandlers();
+      const { rerender, props } = renderFilters(handlers);
+
+      fireEvent.click(screen.getByRole("button", { name: /^filters/i }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Entry level" }),
+      );
+      expect(handlers.onExperienceFilterChange).toHaveBeenCalledWith([
+        "entry_level",
+      ]);
+
+      rerender(
+        <OrchestratorFilters
+          {...props}
+          experienceFilter={["entry_level", "5_plus_years"]}
+        />,
+      );
+      const selected = screen.getByRole("button", { name: "Entry level" });
+      expect(selected).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(selected);
+      expect(handlers.onExperienceFilterChange).toHaveBeenLastCalledWith([
+        "5_plus_years",
+      ]);
+    });
+
+    it("shows the unknown switch only when a chip is selected", async () => {
+      const handlers = experienceHandlers();
+      const { rerender, props } = renderFilters(handlers);
+
+      fireEvent.click(screen.getByRole("button", { name: /^filters/i }));
+      await screen.findByRole("button", { name: "Entry level" });
+      expect(
+        screen.queryByLabelText("Include jobs with unknown experience"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/don't state a detectable experience level/i),
+      ).toBeInTheDocument();
+
+      rerender(
+        <OrchestratorFilters {...props} experienceFilter={["1_2_years"]} />,
+      );
+      const toggle = screen.getByRole("switch", {
+        name: "Include jobs with unknown experience",
+      });
+      expect(toggle).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(toggle);
+      expect(handlers.onIncludeUnknownExperienceChange).toHaveBeenCalledWith(
+        false,
+      );
+    });
+
+    it("hides the experience card without handlers", async () => {
+      renderFilters();
+      fireEvent.click(screen.getByRole("button", { name: /^filters/i }));
+      await screen.findByRole("button", { name: "Reset" });
+      expect(screen.queryByText("Experience")).not.toBeInTheDocument();
+    });
+
+    it("counts experience selection and excluded unknown in the badge", () => {
+      const filtersButton = () =>
+        screen.getByRole("button", { name: /^filters/i });
+
+      const { rerender, props } = renderFilters(experienceHandlers());
+      expect(filtersButton()).toHaveTextContent(/^Filters$/);
+
+      // Excluding unknown without a selection has no effect, so isn't counted.
+      rerender(
+        <OrchestratorFilters {...props} includeUnknownExperience={false} />,
+      );
+      expect(filtersButton()).toHaveTextContent(/^Filters$/);
+
+      rerender(
+        <OrchestratorFilters
+          {...props}
+          experienceFilter={["entry_level", "1_2_years"]}
+        />,
+      );
+      expect(filtersButton()).toHaveTextContent(/^Filters1$/);
+
+      rerender(
+        <OrchestratorFilters
+          {...props}
+          experienceFilter={["entry_level"]}
+          includeUnknownExperience={false}
+        />,
+      );
+      expect(filtersButton()).toHaveTextContent(/^Filters2$/);
+    });
   });
 });

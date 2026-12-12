@@ -1,32 +1,10 @@
-import {
-  AppError,
-  badRequest,
-  notFound,
-  serviceUnavailable,
-  statusToCode,
-  unauthorized,
-  upstreamError,
-} from "@infra/errors";
+import { badRequest, notFound, upstreamError } from "@infra/errors";
 import { asyncRoute, fail, ok } from "@infra/http";
 import { logger } from "@infra/logger";
 import { getRequestId } from "@infra/request-context";
 import { isDemoMode, sendDemoBlocked } from "@server/config/demo";
 import { getSetting } from "@server/repositories/settings";
 import { setBackupSettings } from "@server/services/backup/index";
-import { LlmService } from "@server/services/llm/service";
-import { clearProfileCache } from "@server/services/profile";
-import {
-  clearRxResumeResumeCache,
-  extractProjectsFromResume,
-  getResume,
-  listResumes,
-  RxResumeAuthConfigError,
-  RxResumeRequestError,
-  validateResumeSchema,
-  validateCredentials as validateRxResumeCredentials,
-} from "@server/services/rxresume";
-import { getEffectiveSettings } from "@server/services/settings";
-import { applySettingsUpdates } from "@server/services/settings-update";
 import {
   deleteStoredLatexResumes,
   getStoredLatexResume,
@@ -35,10 +13,10 @@ import {
   saveLatexResumeZip,
   summarizeLatexResumeUpload,
 } from "@server/services/latex-resume-library";
-import {
-  type UpdateSettingsInput,
-  updateSettingsSchema,
-} from "@shared/settings-schema";
+import { LlmService } from "@server/services/llm/service";
+import { getEffectiveSettings } from "@server/services/settings";
+import { applySettingsUpdates } from "@server/services/settings-update";
+import { updateSettingsSchema } from "@shared/settings-schema";
 import { type Request, type Response, Router } from "express";
 import { z } from "zod";
 
@@ -65,81 +43,6 @@ const latexResumeZipSchema = z.object({
   zipBase64: z.string().trim().min(1).max(20_000_000),
 });
 
-const RXRESUME_SAVE_VALIDATION_KEYS: Array<keyof UpdateSettingsInput> = [
-  "rxresumeMode",
-  "rxresumeUrl",
-  "rxresumeApiKey",
-  "rxresumeEmail",
-  "rxresumePassword",
-];
-
-function hasInputKey<K extends keyof UpdateSettingsInput>(
-  input: UpdateSettingsInput,
-  key: K,
-): boolean {
-  return Object.hasOwn(input, key);
-}
-
-function shouldValidateRxResumeOnSave(input: UpdateSettingsInput): boolean {
-  return RXRESUME_SAVE_VALIDATION_KEYS.some((key) => hasInputKey(input, key));
-}
-
-function isMissingRxResumeConfigValidationResult(input: {
-  status: number;
-  message: string;
-}): boolean {
-  return input.status === 400 && /not configured/i.test(input.message);
-}
-
-function buildRxResumeValidationOptions(
-  input: UpdateSettingsInput,
-): Parameters<typeof validateRxResumeCredentials>[0] {
-  return {
-    mode:
-      input.rxresumeMode === "v4" || input.rxresumeMode === "v5"
-        ? input.rxresumeMode
-        : undefined,
-    v4: {
-      ...(hasInputKey(input, "rxresumeEmail")
-        ? { email: input.rxresumeEmail }
-        : {}),
-      ...(hasInputKey(input, "rxresumePassword")
-        ? { password: input.rxresumePassword }
-        : {}),
-      ...(hasInputKey(input, "rxresumeUrl")
-        ? { baseUrl: input.rxresumeUrl }
-        : {}),
-    },
-    v5: {
-      ...(hasInputKey(input, "rxresumeApiKey")
-        ? { apiKey: input.rxresumeApiKey }
-        : {}),
-      ...(hasInputKey(input, "rxresumeUrl")
-        ? { baseUrl: input.rxresumeUrl }
-        : {}),
-    },
-  };
-}
-
-function toRxResumeValidationAppError(
-  status: number,
-  message: string,
-): AppError {
-  if (status === 401) {
-    return unauthorized(message);
-  }
-
-  if (status === 400) {
-    return badRequest(message);
-  }
-
-  return new AppError({
-    status,
-    code: statusToCode(status),
-    message,
-  });
-}
-
 function normalizeLlmProviderValue(
   provider: string | null | undefined,
 ): string | undefined {
@@ -156,6 +59,36 @@ function getDefaultValidationBaseUrl(
   return undefined;
 }
 
+function normalizeBaseUrlForComparison(
+  value: string | null | undefined,
+): string {
+  return (value ?? "").trim().replace(/\/+$/, "").toLowerCase();
+}
+
+function assertHttpBaseUrl(baseUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(baseUrl);
+  } catch {
+    throw badRequest("baseUrl must be a valid http(s) URL.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw badRequest("baseUrl must use http or https.");
+  }
+  if (parsed.username || parsed.password) {
+    throw badRequest("baseUrl must not contain credentials.");
+  }
+}
+
+/**
+ * Resolve the LLM config for model discovery.
+ *
+ * Security: the stored API key (DB setting or LLM_API_KEY env) is only ever
+ * sent to the stored/effective base URL. When the request overrides baseUrl
+ * with a different endpoint, it must supply its own apiKey; otherwise the call
+ * is made without any key (preventing stored-key exfiltration to an
+ * attacker-chosen host).
+ */
 async function resolveLlmConfig(input: {
   provider?: string | null;
   apiKey?: string | null;
@@ -164,6 +97,7 @@ async function resolveLlmConfig(input: {
   provider: string | undefined;
   apiKey: string | null;
   baseUrl: string | undefined;
+  allowStoredKey: boolean;
 }> {
   const [storedApiKey, storedProvider, storedBaseUrl] = await Promise.all([
     getSetting("llmApiKey"),
@@ -180,17 +114,53 @@ async function resolveLlmConfig(input: {
     provider === "openai_compatible";
   const hasExplicitBaseUrlOverride =
     input.baseUrl !== undefined && input.baseUrl !== null;
+  const storedEffectiveBaseUrl =
+    storedBaseUrl?.trim() ||
+    process.env.LLM_BASE_URL?.trim() ||
+    getDefaultValidationBaseUrl(provider);
   const baseUrl = usesBaseUrl
     ? hasExplicitBaseUrlOverride
       ? input.baseUrl?.trim() || getDefaultValidationBaseUrl(provider)
       : storedBaseUrl?.trim() || getDefaultValidationBaseUrl(provider)
     : undefined;
 
+  if (baseUrl) assertHttpBaseUrl(baseUrl);
+
+  const baseUrlOverridden =
+    usesBaseUrl &&
+    hasExplicitBaseUrlOverride &&
+    normalizeBaseUrlForComparison(baseUrl) !==
+      normalizeBaseUrlForComparison(storedEffectiveBaseUrl);
+  const allowStoredKey = !baseUrlOverridden;
+  const requestApiKey = input.apiKey?.trim() || null;
+
   return {
     provider,
-    apiKey: input.apiKey?.trim() || storedApiKey?.trim() || null,
+    apiKey:
+      requestApiKey ?? (allowStoredKey ? storedApiKey?.trim() || null : null),
     baseUrl,
+    allowStoredKey,
   };
+}
+
+/**
+ * Build an LlmService that cannot fall back to the stored env API keys.
+ * LlmService reads LLM_API_KEY / OPENROUTER_API_KEY synchronously in its
+ * constructor, so we hide them for the duration of construction only.
+ */
+function createLlmServiceWithoutStoredKey(
+  options: ConstructorParameters<typeof LlmService>[0],
+): LlmService {
+  const hiddenKeys = ["LLM_API_KEY", "OPENROUTER_API_KEY"] as const;
+  const saved = hiddenKeys.map((key) => [key, process.env[key]] as const);
+  for (const key of hiddenKeys) delete process.env[key];
+  try {
+    return new LlmService(options);
+  } finally {
+    for (const [key, value] of saved) {
+      if (value !== undefined) process.env[key] = value;
+    }
+  }
 }
 
 /**
@@ -219,49 +189,7 @@ settingsRouter.patch(
     }
 
     const input = updateSettingsSchema.parse(req.body);
-    if (shouldValidateRxResumeOnSave(input)) {
-      const validation = await validateRxResumeCredentials(
-        buildRxResumeValidationOptions(input),
-      );
-      if (!validation.ok) {
-        const status = validation.status ?? 0;
-        if (
-          isMissingRxResumeConfigValidationResult({
-            status,
-            message: validation.message,
-          })
-        ) {
-          logger.info(
-            "Skipping save-time Reactive Resume validation because credentials are incomplete",
-            {
-              requestId: getRequestId() ?? null,
-              route: "PATCH /api/settings",
-              rxresumeMode: validation.mode ?? input.rxresumeMode ?? null,
-              status,
-            },
-          );
-        } else if (status >= 400 && status < 500) {
-          fail(res, toRxResumeValidationAppError(status, validation.message));
-          return;
-        } else if (status === 0 || status >= 500) {
-          logger.warn(
-            "Reactive Resume save-time validation could not verify upstream availability",
-            {
-              requestId: getRequestId() ?? null,
-              route: "PATCH /api/settings",
-              rxresumeMode: validation.mode ?? input.rxresumeMode ?? null,
-              status,
-            },
-          );
-        }
-      }
-    }
-
     const plan = await applySettingsUpdates(input);
-    if (plan.shouldClearRxResumeCaches) {
-      clearRxResumeResumeCache();
-      clearProfileCache();
-    }
 
     const data = await getEffectiveSettings();
 
@@ -292,11 +220,15 @@ settingsRouter.post(
       typeof req.body?.baseUrl === "string" ? req.body.baseUrl : undefined;
     const resolved = await resolveLlmConfig({ provider, apiKey, baseUrl });
 
-    const llm = new LlmService({
+    const llmOptions = {
       provider: resolved.provider,
       apiKey: resolved.apiKey,
       baseUrl: resolved.baseUrl,
-    });
+    };
+    const llm =
+      resolved.allowStoredKey || resolved.apiKey
+        ? new LlmService(llmOptions)
+        : createLlmServiceWithoutStoredKey(llmOptions);
 
     try {
       const models = await llm.listModels();
@@ -323,54 +255,6 @@ settingsRouter.post(
     }
   }),
 );
-
-/**
- * GET /api/settings/rx-resumes - Fetch list of resumes from Reactive Resume (v4/v5 adapter)
- */
-function failRxResume(res: Response, error: unknown): void {
-  if (error instanceof RxResumeAuthConfigError) {
-    fail(res, badRequest(error.message));
-    return;
-  }
-  if (error instanceof RxResumeRequestError) {
-    if (error.status === 401) {
-      fail(
-        res,
-        badRequest(
-          "Reactive Resume authentication failed. Check your configured mode credentials.",
-        ),
-      );
-      return;
-    }
-    if (error.status && error.status >= 500) {
-      fail(res, upstreamError(error.message));
-      return;
-    }
-    if (error.status && error.status >= 400 && error.status < 500) {
-      fail(
-        res,
-        new AppError({
-          status: error.status,
-          code: statusToCode(error.status),
-          message: error.message,
-        }),
-      );
-      return;
-    }
-    if (error.status === 0) {
-      fail(
-        res,
-        serviceUnavailable(
-          "Reactive Resume is unavailable. Check the URL and try again.",
-        ),
-      );
-      return;
-    }
-  }
-  const message = error instanceof Error ? error.message : "Unknown error";
-  logger.error("Reactive Resume route request failed", { message, error });
-  fail(res, upstreamError(message));
-}
 
 settingsRouter.get(
   "/latex-resumes",
@@ -436,62 +320,5 @@ settingsRouter.post(
 
     const resume = await saveLatexResumeZip(input);
     ok(res, resume, 201);
-  }),
-);
-
-settingsRouter.get(
-  "/rx-resumes",
-  asyncRoute(async (req: Request, res: Response) => {
-    try {
-      const modeParam =
-        typeof req.query.mode === "string" ? req.query.mode : undefined;
-      const mode =
-        modeParam === "v4" || modeParam === "v5" ? modeParam : undefined;
-      const resumes = await listResumes({ mode });
-
-      ok(res, {
-        resumes: resumes.map((resume) => ({
-          id: resume.id,
-          name: resume.name,
-        })),
-      });
-    } catch (error) {
-      failRxResume(res, error);
-    }
-  }),
-);
-
-/**
- * GET /api/settings/rx-resumes/:id/projects - Fetch project catalog from Reactive Resume (v4/v5 adapter)
- */
-settingsRouter.get(
-  "/rx-resumes/:id/projects",
-  asyncRoute(async (req: Request, res: Response) => {
-    try {
-      const resumeId = req.params.id;
-      if (!resumeId) {
-        fail(res, badRequest("Resume id is required."));
-        return;
-      }
-
-      const modeParam =
-        typeof req.query.mode === "string" ? req.query.mode : undefined;
-      const mode =
-        modeParam === "v4" || modeParam === "v5" ? modeParam : undefined;
-
-      const resume = await getResume(resumeId, { mode });
-      const validated = await validateResumeSchema(resume.data ?? {}, { mode });
-      if (!validated.ok) {
-        fail(res, badRequest(validated.message));
-        return;
-      }
-      const { catalog } = extractProjectsFromResume(resume.data ?? {}, {
-        mode: validated.mode,
-      });
-
-      ok(res, { projects: catalog });
-    } catch (error) {
-      failRxResume(res, error);
-    }
   }),
 );

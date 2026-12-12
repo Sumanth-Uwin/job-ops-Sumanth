@@ -25,10 +25,24 @@ export interface ExtractorRuntimeContext {
   onProgress?: (event: ExtractorProgressEvent) => void;
 }
 
+// Per-target result of one run. "not_covered" means the target's platform has
+// no extractor yet, so it was not attempted.
+export type TargetStatus = "ok" | "empty" | "blocked" | "error" | "not_covered";
+
+export interface TargetOutcome {
+  company: string;
+  platform: string;
+  status: TargetStatus;
+  jobCount: number;
+  error?: string;
+  careersUrl?: string;
+}
+
 export interface ExtractorRunResult {
   success: boolean;
   jobs: CreateJobInput[];
   error?: string;
+  targetOutcomes?: TargetOutcome[];
 }
 
 export interface ExtractorManifest {

@@ -91,6 +91,10 @@ vi.mock("@server/services/visa-sponsors/index", () => ({
   }),
 }));
 
+vi.mock("@server/services/pdf", () => ({
+  generatePdf: vi.fn().mockResolvedValue({ success: true, pdfPath: "test.pdf" }),
+}));
+
 const originalEnv = { ...process.env };
 const originalFetch = global.fetch;
 const isolatedEnvKeys = [
@@ -105,8 +109,6 @@ const isolatedEnvKeys = [
   "BASIC_AUTH_USER",
   "BASIC_AUTH_PASSWORD",
   "WEBHOOK_SECRET",
-  "UKVISAJOBS_EMAIL",
-  "UKVISAJOBS_PASSWORD",
   "ADZUNA_APP_ID",
   "ADZUNA_APP_KEY",
 ] as const;

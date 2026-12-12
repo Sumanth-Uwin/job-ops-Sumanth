@@ -1,19 +1,7 @@
 import * as api from "@client/api";
 import { PageHeader } from "@client/components/layout";
 import { useUpdateSettingsMutation } from "@client/hooks/queries/useSettingsMutation";
-import { useRxResumeConfigState } from "@client/hooks/useRxResumeConfigState";
 import { useTracerReadiness } from "@client/hooks/useTracerReadiness";
-import {
-  coerceRxResumeMode,
-  getRxResumeCredentialDrafts,
-  getRxResumeCredentialPrecheckFailure,
-  isRxResumeAvailabilityValidationFailure,
-  isRxResumeBlockingValidationFailure,
-  RXRESUME_MODES,
-  RXRESUME_PRECHECK_MESSAGES,
-  toRxResumeValidationPayload,
-  validateAndMaybePersistRxResumeMode,
-} from "@client/lib/rxresume-config";
 import { BackupSettingsSection } from "@client/pages/settings/components/BackupSettingsSection";
 import { ChatSettingsSection } from "@client/pages/settings/components/ChatSettingsSection";
 import { DangerZoneSection } from "@client/pages/settings/components/DangerZoneSection";
@@ -21,10 +9,10 @@ import { DisplaySettingsSection } from "@client/pages/settings/components/Displa
 import { EnvironmentSettingsSection } from "@client/pages/settings/components/EnvironmentSettingsSection";
 import { ModelSettingsSection } from "@client/pages/settings/components/ModelSettingsSection";
 import { PromptTemplatesSection } from "@client/pages/settings/components/PromptTemplatesSection";
-import { ReactiveResumeSection } from "@client/pages/settings/components/ReactiveResumeSection";
 import { ScoringSettingsSection } from "@client/pages/settings/components/ScoringSettingsSection";
 import { ResumesSettingsSection } from "@client/pages/settings/components/ResumesSettingsSection";
 import { TracerLinksSettingsSection } from "@client/pages/settings/components/TracerLinksSettingsSection";
+import { WatchlistSettingsSection } from "@client/pages/settings/components/WatchlistSettingsSection";
 import { WebhooksSection } from "@client/pages/settings/components/WebhooksSection";
 import {
   type LlmProviderId,
@@ -40,10 +28,6 @@ import {
 import type {
   AppSettings,
   JobStatus,
-  ResumeProjectCatalogItem,
-  ResumeProjectsSettings,
-  RxResumeMode,
-  ValidationResult,
 } from "@shared/types.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, Settings } from "lucide-react";
@@ -53,7 +37,6 @@ import {
   FormProvider,
   type Resolver,
   useForm,
-  useWatch,
 } from "react-hook-form";
 import { toast } from "sonner";
 import { useQueryErrorToast } from "@/client/hooks/useQueryErrorToast";
@@ -79,9 +62,6 @@ const DEFAULT_FORM_VALUES: UpdateSettingsInput = {
   pipelineWebhookUrl: "",
   jobCompleteWebhookUrl: "",
   resumeProjects: null,
-  pdfRenderer: "rxresume",
-  rxresumeMode: "v5",
-  rxresumeBaseResumeId: null,
   showSponsorInfo: null,
   renderMarkdownInJobDescriptions: null,
   chatStyleTone: "",
@@ -92,14 +72,8 @@ const DEFAULT_FORM_VALUES: UpdateSettingsInput = {
   chatStyleMaxKeywordsPerSkill: null,
   chatStyleLanguageMode: null,
   chatStyleManualLanguage: null,
-  rxresumeEmail: "",
-  rxresumeUrl: "",
-  rxresumePassword: "",
-  rxresumeApiKey: "",
   basicAuthUser: "",
   basicAuthPassword: "",
-  ukvisajobsEmail: "",
-  ukvisajobsPassword: "",
   adzunaAppId: "",
   adzunaAppKey: "",
   webhookSecret: "",
@@ -118,18 +92,6 @@ const DEFAULT_FORM_VALUES: UpdateSettingsInput = {
 };
 
 type LlmProviderValue = LlmProviderId | null;
-type RxResumeValidationBadgeState = {
-  checked: boolean;
-  valid: boolean;
-  message: string | null;
-  status: number | null;
-};
-const EMPTY_RXRESUME_VALIDATION_BADGE_STATE: RxResumeValidationBadgeState = {
-  checked: false,
-  valid: false,
-  message: null,
-  status: null,
-};
 
 type SettingsSectionId =
   | "model"
@@ -137,7 +99,7 @@ type SettingsSectionId =
   | "prompt-templates"
   | "scoring"
   | "resumes"
-  | "reactive-resume"
+  | "watchlist"
   | "webhooks"
   | "tracer-links"
   | "environment"
@@ -233,12 +195,6 @@ const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
     label: "Integrations",
     items: [
       {
-        id: "reactive-resume",
-        label: "Reactive Resume",
-        description: "Resume sync, templates, and project selection.",
-        searchTerms: ["rxresume", "resume", "projects", "template"],
-      },
-      {
         id: "webhooks",
         label: "Webhooks",
         description: "Pipeline and job completion event destinations.",
@@ -250,6 +206,12 @@ const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
         description: "Public URL readiness and verification state.",
         searchTerms: ["public url", "verify", "readiness", "health"],
       },
+      {
+        id: "watchlist",
+        label: "ATS Watchlist",
+        description: "Monitor Workday and iCIMS career pages for new jobs.",
+        searchTerms: ["watchlist", "workday", "icims", "scrape", "ats", "career"],
+      },
     ],
   },
   {
@@ -260,7 +222,7 @@ const SETTINGS_NAV_GROUPS: SettingsNavGroup[] = [
         id: "environment",
         label: "Accounts & Access",
         description: "Service credentials and basic auth protection.",
-        searchTerms: ["security", "auth", "adzuna", "ukvisajobs"],
+        searchTerms: ["security", "auth", "adzuna"],
       },
     ],
   },
@@ -336,21 +298,10 @@ const SECTION_FIELD_MAP: Record<
     "scoringInstructions",
   ],
   resumes: [],
-  "reactive-resume": [
-    "pdfRenderer",
-    "rxresumeMode",
-    "rxresumeBaseResumeId",
-    "rxresumeApiKey",
-    "rxresumeEmail",
-    "rxresumePassword",
-    "rxresumeUrl",
-    "resumeProjects",
-  ],
   webhooks: ["pipelineWebhookUrl", "jobCompleteWebhookUrl", "webhookSecret"],
   "tracer-links": [],
+  watchlist: [],
   environment: [
-    "ukvisajobsEmail",
-    "ukvisajobsPassword",
     "adzunaAppId",
     "adzunaAppKey",
     "enableBasicAuth",
@@ -374,21 +325,6 @@ function matchesSettingsSearch(
   return haystack.toLowerCase().includes(normalized);
 }
 
-const getRxResumeValidationFieldsForMode = (
-  mode: RxResumeMode,
-): Array<keyof UpdateSettingsInput> =>
-  mode === "v5"
-    ? ["rxresumeApiKey", "rxresumeUrl"]
-    : ["rxresumeEmail", "rxresumePassword", "rxresumeUrl"];
-
-const toRxResumeValidationBadgeState = (
-  validation: ValidationResult,
-): RxResumeValidationBadgeState => ({
-  checked: true,
-  valid: validation.valid,
-  message: validation.valid ? null : (validation.message ?? null),
-  status: validation.valid ? null : (validation.status ?? null),
-});
 
 const normalizeLlmProviderValue = (
   value: string | null | undefined,
@@ -405,9 +341,6 @@ const NULL_SETTINGS_PAYLOAD: UpdateSettingsInput = {
   pipelineWebhookUrl: null,
   jobCompleteWebhookUrl: null,
   resumeProjects: null,
-  pdfRenderer: null,
-  rxresumeMode: null,
-  rxresumeBaseResumeId: null,
   showSponsorInfo: null,
   renderMarkdownInJobDescriptions: null,
   chatStyleTone: null,
@@ -418,14 +351,8 @@ const NULL_SETTINGS_PAYLOAD: UpdateSettingsInput = {
   chatStyleMaxKeywordsPerSkill: null,
   chatStyleLanguageMode: null,
   chatStyleManualLanguage: null,
-  rxresumeEmail: null,
-  rxresumeUrl: null,
-  rxresumePassword: null,
-  rxresumeApiKey: null,
   basicAuthUser: null,
   basicAuthPassword: null,
-  ukvisajobsEmail: null,
-  ukvisajobsPassword: null,
   adzunaAppId: null,
   adzunaAppKey: null,
   adzunaMaxJobsPerTerm: null,
@@ -455,9 +382,6 @@ const mapSettingsToForm = (data: AppSettings): UpdateSettingsInput => ({
   pipelineWebhookUrl: data.pipelineWebhookUrl.override ?? "",
   jobCompleteWebhookUrl: data.jobCompleteWebhookUrl.override ?? "",
   resumeProjects: data.resumeProjects.override,
-  pdfRenderer: data.pdfRenderer.override ?? data.pdfRenderer.value,
-  rxresumeMode: data.rxresumeMode.override ?? data.rxresumeMode.value,
-  rxresumeBaseResumeId: data.rxresumeBaseResumeId,
   showSponsorInfo: data.showSponsorInfo.override,
   renderMarkdownInJobDescriptions:
     data.renderMarkdownInJobDescriptions.override,
@@ -470,18 +394,11 @@ const mapSettingsToForm = (data: AppSettings): UpdateSettingsInput => ({
     data.chatStyleMaxKeywordsPerSkill.override ?? null,
   chatStyleLanguageMode: data.chatStyleLanguageMode.override ?? null,
   chatStyleManualLanguage: data.chatStyleManualLanguage.override ?? null,
-  rxresumeEmail: data.rxresumeEmail ?? "",
-  rxresumeUrl: data.rxresumeUrl ?? "",
-  rxresumePassword: "",
-  rxresumeApiKey: "",
-  basicAuthUser: data.basicAuthUser ?? "",
-  basicAuthPassword: "",
-  ukvisajobsEmail: data.ukvisajobsEmail ?? "",
-  ukvisajobsPassword: "",
   adzunaAppId: data.adzunaAppId ?? "",
   adzunaAppKey: "",
   webhookSecret: "",
   enableBasicAuth: data.basicAuthActive,
+  basicAuthUser: data.basicAuthUser ?? "",
   backupEnabled: data.backupEnabled.override,
   backupHour: data.backupHour.override,
   backupMaxCount: data.backupMaxCount.override,
@@ -515,40 +432,6 @@ const stringArraysEqual = (left: string[], right: string[]): boolean => {
 const nullIfSame = <T,>(value: T | null | undefined, defaultValue: T) =>
   value === defaultValue ? null : (value ?? null);
 
-const normalizeResumeProjectsForCatalog = (
-  catalog: ResumeProjectCatalogItem[],
-  current: ResumeProjectsSettings | null,
-): ResumeProjectsSettings | null => {
-  const allowed = new Set(catalog.map((project) => project.id));
-
-  const base = current ?? {
-    maxProjects: 0,
-    lockedProjectIds: catalog
-      .filter((project) => project.isVisibleInBase)
-      .map((project) => project.id),
-    aiSelectableProjectIds: [],
-  };
-
-  const lockedProjectIds = base.lockedProjectIds.filter((id) =>
-    allowed.has(id),
-  );
-  const lockedSet = new Set(lockedProjectIds);
-  const aiSelectableProjectIds = (
-    current ? base.aiSelectableProjectIds : catalog.map((project) => project.id)
-  )
-    .filter((id) => allowed.has(id))
-    .filter((id) => !lockedSet.has(id));
-  const maxProjectsRaw = Number.isFinite(base.maxProjects)
-    ? base.maxProjects
-    : 0;
-  const maxProjectsInt = Math.max(0, Math.floor(maxProjectsRaw));
-  const maxProjects = Math.min(
-    catalog.length,
-    Math.max(lockedProjectIds.length, maxProjectsInt, 3),
-  );
-  return { maxProjects, lockedProjectIds, aiSelectableProjectIds };
-};
-
 const getDerivedSettings = (settings: AppSettings | null) => {
   const profileProjects = settings?.profileProjects ?? [];
 
@@ -570,12 +453,6 @@ const getDerivedSettings = (settings: AppSettings | null) => {
     jobCompleteWebhook: {
       effective: settings?.jobCompleteWebhookUrl?.value ?? "",
       default: settings?.jobCompleteWebhookUrl?.default ?? "",
-    },
-    reactiveResume: {
-      pdfRenderer: {
-        effective: settings?.pdfRenderer?.value ?? "rxresume",
-        default: settings?.pdfRenderer?.default ?? "rxresume",
-      },
     },
     display: {
       showSponsorInfo: {
@@ -623,14 +500,10 @@ const getDerivedSettings = (settings: AppSettings | null) => {
     },
     envSettings: {
       readable: {
-        rxresumeEmail: settings?.rxresumeEmail ?? "",
-        ukvisajobsEmail: settings?.ukvisajobsEmail ?? "",
         adzunaAppId: settings?.adzunaAppId ?? "",
         basicAuthUser: settings?.basicAuthUser ?? "",
       },
       private: {
-        rxresumePasswordHint: settings?.rxresumePasswordHint ?? null,
-        ukvisajobsPasswordHint: settings?.ukvisajobsPasswordHint ?? null,
         adzunaAppKeyHint: settings?.adzunaAppKeyHint ?? null,
         basicAuthPasswordHint: settings?.basicAuthPasswordHint ?? null,
         webhookSecretHint: settings?.webhookSecretHint ?? null,
@@ -703,24 +576,9 @@ export const SettingsPage: React.FC = () => {
   const [openGroups, setOpenGroups] = useState<SettingsGroupId[]>([]);
   const [settingsSearch, setSettingsSearch] = useState("");
   const [isSaving, setIsSaving] = useState(false);
-  const [rxresumeValidationStatuses, setRxresumeValidationStatuses] = useState<{
-    v4: RxResumeValidationBadgeState;
-    v5: RxResumeValidationBadgeState;
-  }>({
-    v4: EMPTY_RXRESUME_VALIDATION_BADGE_STATE,
-    v5: EMPTY_RXRESUME_VALIDATION_BADGE_STATE,
-  });
   const [statusesToClear, setStatusesToClear] = useState<JobStatus[]>([
     "discovered",
   ]);
-  const [rxResumeBaseResumeIdDraft, setRxResumeBaseResumeIdDraft] = useState<
-    string | null
-  >(null);
-  const [rxResumeProjectsOverride, setRxResumeProjectsOverride] = useState<
-    ResumeProjectCatalogItem[] | null
-  >(null);
-  const [isFetchingRxResumeProjects, setIsFetchingRxResumeProjects] =
-    useState(false);
 
   // Backup state
   const [isCreatingBackup, setIsCreatingBackup] = useState(false);
@@ -741,21 +599,12 @@ export const SettingsPage: React.FC = () => {
   });
 
   const {
-    clearErrors,
     handleSubmit,
     reset,
     setError,
-    setValue,
-    getValues,
-    control,
     formState: { isDirty, errors, isValid, dirtyFields },
   } = methods;
-  const {
-    storedRxResume,
-    getBaseResumeIdForMode,
-    setBaseResumeIdForMode,
-    syncBaseResumeIdsForMode,
-  } = useRxResumeConfigState(settings);
+
 
   const settingsQuery = useQuery({
     queryKey: queryKeys.settings.current(),
@@ -772,19 +621,6 @@ export const SettingsPage: React.FC = () => {
   const isLoadingBackups = backupsQuery.isLoading;
   useQueryErrorToast(backupsQuery.error, "Failed to load backups");
 
-  const rxresumeMode = (settings?.rxresumeMode?.value ?? "v5") as RxResumeMode;
-  const selectedRxresumeMode = (useWatch({
-    control,
-    name: "rxresumeMode",
-  }) ?? rxresumeMode) as RxResumeMode;
-  const resumeProjectsValue = useWatch({
-    control,
-    name: "resumeProjects",
-  });
-  const hasRxResumeAccess = Boolean(
-    rxresumeValidationStatuses[selectedRxresumeMode].valid,
-  );
-
   useEffect(() => {
     if (!settingsQuery.data) return;
     setSettings(settingsQuery.data);
@@ -793,88 +629,16 @@ export const SettingsPage: React.FC = () => {
 
   useQueryErrorToast(settingsQuery.error, "Failed to load settings");
 
-  useEffect(() => {
-    if (!settings) return;
-    const effectiveMode = coerceRxResumeMode(settings.rxresumeMode?.value);
-    const storedId = syncBaseResumeIdsForMode(effectiveMode);
-    setRxResumeBaseResumeIdDraft(storedId);
-    setValue("rxresumeBaseResumeId", storedId, { shouldDirty: false });
-    setRxResumeProjectsOverride(null);
-  }, [settings, setValue, syncBaseResumeIdsForMode]);
-
-  useEffect(() => {
-    let isMounted = true;
-    const controller = new AbortController();
-
-    if (!rxResumeBaseResumeIdDraft) {
-      setRxResumeProjectsOverride(null);
-      return () => {
-        isMounted = false;
-        controller.abort();
-      };
-    }
-
-    if (!hasRxResumeAccess)
-      return () => {
-        isMounted = false;
-        controller.abort();
-      };
-
-    setIsFetchingRxResumeProjects(true);
-    api
-      .getRxResumeProjects(
-        rxResumeBaseResumeIdDraft,
-        controller.signal,
-        selectedRxresumeMode,
-      )
-      .then((projects) => {
-        if (!isMounted) return;
-        setRxResumeProjectsOverride(projects);
-        const normalized = normalizeResumeProjectsForCatalog(
-          projects,
-          getValues("resumeProjects") ?? null,
-        );
-        if (normalized) {
-          setValue("resumeProjects", normalized, { shouldDirty: true });
-        }
-      })
-      .catch((error) => {
-        if (!isMounted || error.name === "AbortError") return;
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Failed to load RxResume projects";
-        toast.error(message);
-        setRxResumeProjectsOverride(null);
-      })
-      .finally(() => {
-        if (!isMounted) return;
-        setIsFetchingRxResumeProjects(false);
-      });
-
-    return () => {
-      isMounted = false;
-      controller.abort();
-    };
-  }, [
-    rxResumeBaseResumeIdDraft,
-    hasRxResumeAccess,
-    selectedRxresumeMode,
-    getValues,
-    setValue,
-  ]);
 
   const derived = getDerivedSettings(settings);
   const {
     model,
     pipelineWebhook,
     jobCompleteWebhook,
-    reactiveResume,
     display,
     chat,
     envSettings,
     defaultResumeProjects,
-    profileProjects,
     backup,
     scoring,
     promptTemplates,
@@ -938,106 +702,8 @@ export const SettingsPage: React.FC = () => {
     }
   }, [refreshReadiness]);
 
-  const setRxResumeValidationStatus = useCallback(
-    (mode: RxResumeMode, validation: ValidationResult) => {
-      setRxresumeValidationStatuses((current) => ({
-        ...current,
-        [mode]: toRxResumeValidationBadgeState(validation),
-      }));
-    },
-    [],
-  );
 
-  const clearRxResumeValidationFeedback = useCallback(
-    (mode: RxResumeMode) => {
-      setRxresumeValidationStatuses((current) => ({
-        ...current,
-        [mode]: EMPTY_RXRESUME_VALIDATION_BADGE_STATE,
-      }));
-      clearErrors(getRxResumeValidationFieldsForMode(mode));
-    },
-    [clearErrors],
-  );
 
-  const validateRxresumeMode = useCallback(
-    async (
-      mode: RxResumeMode,
-      options?: { silent?: boolean; persistOnSuccess?: boolean },
-    ) => {
-      const { silent = false, persistOnSuccess = true } = options ?? {};
-      const notify = !silent;
-      const values = getValues();
-      const draftCredentials = getRxResumeCredentialDrafts(values);
-      const result = await validateAndMaybePersistRxResumeMode({
-        mode,
-        stored: storedRxResume,
-        draft: draftCredentials,
-        validate: api.validateRxresume,
-        persist: api.updateSettings,
-        persistOnSuccess,
-        skipPrecheck: silent,
-        getPrecheckMessage: (failure) => RXRESUME_PRECHECK_MESSAGES[failure],
-        getValidationErrorMessage: (error) =>
-          error instanceof Error ? error.message : "RxResume validation failed",
-        getPersistErrorMessage: (error) =>
-          error instanceof Error ? error.message : "RxResume validation failed",
-      });
-
-      setRxResumeValidationStatus(mode, result.validation);
-
-      if (result.updatedSettings) {
-        setSettings(result.updatedSettings);
-        queryClient.setQueryData(
-          queryKeys.settings.current(),
-          result.updatedSettings,
-        );
-        if (notify) {
-          toast.success(`Reactive Resume ${mode} validation passed`);
-        }
-        return;
-      }
-
-      if (!notify || result.validation.valid) {
-        return;
-      }
-
-      if (result.precheckFailure) {
-        toast.info(
-          result.validation.message ??
-            RXRESUME_PRECHECK_MESSAGES[result.precheckFailure],
-        );
-        return;
-      }
-
-      toast.error(
-        result.validation.message ||
-          `Reactive Resume ${mode} validation failed`,
-      );
-    },
-    [getValues, queryClient, setRxResumeValidationStatus, storedRxResume],
-  );
-
-  useEffect(() => {
-    if (!settings) return;
-
-    const modesToCheck = RXRESUME_MODES.filter(
-      (mode) => !rxresumeValidationStatuses[mode].checked,
-    );
-    if (modesToCheck.length === 0) return;
-
-    void Promise.all(
-      modesToCheck.map((mode) =>
-        validateRxresumeMode(mode, { silent: true, persistOnSuccess: false }),
-      ),
-    );
-  }, [rxresumeValidationStatuses, settings, validateRxresumeMode]);
-
-  const effectiveProfileProjects =
-    rxResumeProjectsOverride ??
-    (selectedRxresumeMode === rxresumeMode ? profileProjects : []);
-  const effectiveMaxProjectsTotal = effectiveProfileProjects.length;
-
-  const lockedCount = resumeProjectsValue?.lockedProjectIds.length ?? 0;
 
   const canSave = isDirty && isValid;
 
@@ -1067,17 +733,6 @@ export const SettingsPage: React.FC = () => {
 
       const envPayload: Partial<UpdateSettingsInput> = {};
 
-      if (dirtyFields.rxresumeEmail || dirtyFields.rxresumePassword) {
-        envPayload.rxresumeEmail = normalizeString(data.rxresumeEmail);
-      }
-
-      if (dirtyFields.rxresumeUrl) {
-        envPayload.rxresumeUrl = normalizeString(data.rxresumeUrl);
-      }
-
-      if (dirtyFields.ukvisajobsEmail || dirtyFields.ukvisajobsPassword) {
-        envPayload.ukvisajobsEmail = normalizeString(data.ukvisajobsEmail);
-      }
 
       if (dirtyFields.adzunaAppId || dirtyFields.adzunaAppKey) {
         envPayload.adzunaAppId = normalizeString(data.adzunaAppId);
@@ -1114,20 +769,6 @@ export const SettingsPage: React.FC = () => {
         if (value !== undefined) envPayload.llmApiKey = value;
       }
 
-      if (dirtyFields.rxresumePassword) {
-        const value = normalizePrivateInput(data.rxresumePassword);
-        if (value !== undefined) envPayload.rxresumePassword = value;
-      }
-
-      if (dirtyFields.rxresumeApiKey) {
-        const value = normalizePrivateInput(data.rxresumeApiKey);
-        if (value !== undefined) envPayload.rxresumeApiKey = value;
-      }
-
-      if (dirtyFields.ukvisajobsPassword) {
-        const value = normalizePrivateInput(data.ukvisajobsPassword);
-        if (value !== undefined) envPayload.ukvisajobsPassword = value;
-      }
 
       if (dirtyFields.adzunaAppKey) {
         const value = normalizePrivateInput(data.adzunaAppKey);
@@ -1163,16 +804,6 @@ export const SettingsPage: React.FC = () => {
         pipelineWebhookUrl: normalizeString(data.pipelineWebhookUrl),
         jobCompleteWebhookUrl: normalizeString(data.jobCompleteWebhookUrl),
         resumeProjects: resumeProjectsOverride,
-        pdfRenderer: nullIfSame(
-          data.pdfRenderer,
-          reactiveResume.pdfRenderer.default,
-        ),
-        ...(dirtyFields.rxresumeMode
-          ? { rxresumeMode: data.rxresumeMode ?? "v5" }
-          : {}),
-        ...(dirtyFields.rxresumeBaseResumeId
-          ? { rxresumeBaseResumeId: normalizeString(data.rxresumeBaseResumeId) }
-          : {}),
         showSponsorInfo: nullIfSame(
           data.showSponsorInfo,
           display.showSponsorInfo.default,
@@ -1240,88 +871,11 @@ export const SettingsPage: React.FC = () => {
         ...envPayload,
       };
 
-      const shouldValidateRxResumeBeforeSave = Boolean(
-        dirtyFields.rxresumeMode ||
-          dirtyFields.rxresumeUrl ||
-          dirtyFields.rxresumeApiKey ||
-          dirtyFields.rxresumeEmail ||
-          dirtyFields.rxresumePassword,
-      );
-      const rxResumeValidationMode = (data.rxresumeMode ??
-        rxresumeMode) as RxResumeMode;
-      let rxResumeSaveWarningMessage: string | null = null;
-
-      if (shouldValidateRxResumeBeforeSave) {
-        const validationDraft = getRxResumeCredentialDrafts(data);
-        const precheckFailure = getRxResumeCredentialPrecheckFailure({
-          mode: rxResumeValidationMode,
-          stored: storedRxResume,
-          draft: validationDraft,
-        });
-
-        if (!precheckFailure) {
-          const preserveBlankFields = [
-            ...(dirtyFields.rxresumeEmail ? (["email"] as const) : []),
-            ...(dirtyFields.rxresumePassword ? (["password"] as const) : []),
-            ...(dirtyFields.rxresumeApiKey ? (["apiKey"] as const) : []),
-            ...(dirtyFields.rxresumeUrl ? (["baseUrl"] as const) : []),
-          ];
-          const validation = await api.validateRxresume({
-            mode: rxResumeValidationMode,
-            ...toRxResumeValidationPayload(validationDraft, {
-              preserveBlankFields: preserveBlankFields as Array<
-                keyof ReturnType<typeof getRxResumeCredentialDrafts>
-              >,
-            }),
-          });
-
-          setRxResumeValidationStatus(rxResumeValidationMode, validation);
-
-          if (isRxResumeBlockingValidationFailure(validation)) {
-            clearErrors(
-              getRxResumeValidationFieldsForMode(rxResumeValidationMode),
-            );
-            if (rxResumeValidationMode === "v5") {
-              setError("rxresumeApiKey", {
-                type: "manual",
-                message:
-                  validation.message ??
-                  "Reactive Resume v5 API key is invalid.",
-              });
-            } else {
-              setError("rxresumeEmail", {
-                type: "manual",
-                message:
-                  validation.message ??
-                  "Reactive Resume v4 email/password is invalid.",
-              });
-              setError("rxresumePassword", {
-                type: "manual",
-                message:
-                  validation.message ??
-                  "Reactive Resume v4 email/password is invalid.",
-              });
-            }
-            return;
-          }
-
-          clearErrors(
-            getRxResumeValidationFieldsForMode(rxResumeValidationMode),
-          );
-          if (isRxResumeAvailabilityValidationFailure(validation)) {
-            rxResumeSaveWarningMessage =
-              "Settings saved, but JobOps could not verify Reactive Resume because the instance is unavailable.";
-          }
-        }
-      }
 
       const updated = await updateSettingsMutation.mutateAsync(payload);
       setSettings(updated);
       reset(mapSettingsToForm(updated));
       toast.success("Settings saved");
-      if (rxResumeSaveWarningMessage) {
-        toast.info(rxResumeSaveWarningMessage);
-      }
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to save settings";
@@ -1514,10 +1068,6 @@ export const SettingsPage: React.FC = () => {
           : { label: "Default rules", variant: "secondary" as const };
       case "resumes":
         return { label: "Library", variant: "secondary" as const };
-      case "reactive-resume":
-        return hasRxResumeAccess
-          ? { label: "Connected", variant: "outline" as const }
-          : null;
       case "webhooks":
         return pipelineWebhook.effective || jobCompleteWebhook.effective
           ? { label: "Configured", variant: "outline" as const }
@@ -1528,9 +1078,10 @@ export const SettingsPage: React.FC = () => {
           : tracerReadiness
             ? { label: "Check required", variant: "secondary" as const }
             : { label: "Not configured", variant: "secondary" as const };
+      case "watchlist":
+        return { label: "ATS", variant: "secondary" as const };
       case "environment":
-        return envSettings.readable.ukvisajobsEmail ||
-          envSettings.readable.adzunaAppId ||
+        return envSettings.readable.adzunaAppId ||
           envSettings.basicAuthActive
           ? { label: "Configured", variant: "outline" as const }
           : null;
@@ -1593,37 +1144,6 @@ export const SettingsPage: React.FC = () => {
         />
       );
       break;
-    case "reactive-resume":
-      activeSectionContent = (
-        <ReactiveResumeSection
-          rxResumeBaseResumeIdDraft={rxResumeBaseResumeIdDraft}
-          onRxresumeModeChange={(mode) => {
-            const nextId = getBaseResumeIdForMode(mode);
-            setRxResumeBaseResumeIdDraft(nextId);
-            setValue("rxresumeBaseResumeId", nextId, { shouldDirty: true });
-            setRxResumeProjectsOverride(null);
-          }}
-          setRxResumeBaseResumeIdDraft={(value) => {
-            const mode = (getValues("rxresumeMode") ??
-              rxresumeMode) as RxResumeMode;
-            setBaseResumeIdForMode(mode, value);
-            setRxResumeBaseResumeIdDraft(value);
-            setValue("rxresumeBaseResumeId", value, { shouldDirty: true });
-          }}
-          hasRxResumeAccess={hasRxResumeAccess}
-          rxresumeMode={rxresumeMode}
-          onCredentialFieldEdit={clearRxResumeValidationFeedback}
-          validationStatuses={rxresumeValidationStatuses}
-          profileProjects={effectiveProfileProjects}
-          lockedCount={lockedCount}
-          maxProjectsTotal={effectiveMaxProjectsTotal}
-          isProjectsLoading={isFetchingRxResumeProjects}
-          isLoading={isLoading}
-          isSaving={isSaving}
-          layoutMode="panel"
-        />
-      );
-      break;
     case "resumes":
       activeSectionContent = (
         <ResumesSettingsSection disabled={isLoading || isSaving} />
@@ -1640,6 +1160,9 @@ export const SettingsPage: React.FC = () => {
           layoutMode="panel"
         />
       );
+      break;
+    case "watchlist":
+      activeSectionContent = <WatchlistSettingsSection layoutMode="panel" />;
       break;
     case "tracer-links":
       activeSectionContent = (

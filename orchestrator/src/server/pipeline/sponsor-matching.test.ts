@@ -27,11 +27,14 @@ vi.mock("../repositories/jobs", () => ({
   getJobById: vi.fn(),
   createJobs: vi.fn(),
   getAllJobUrls: vi.fn(),
+  getJobIdsByUrls: vi.fn(async () => new Map()),
+  getJobsByIds: vi.fn(async () => []),
 }));
 
 // Mock other dependencies to prevent side effects
 vi.mock("../repositories/pipeline", () => ({
   createPipelineRun: vi.fn(() => ({ id: "test-run-id" })),
+  reconcileOrphanedRuns: vi.fn(async () => 0),
   updatePipelineRun: vi.fn(),
 }));
 
@@ -45,7 +48,7 @@ const now = new Date().toISOString();
 const createJob = (overrides: Partial<Job> = {}): Job =>
   createBaseJob({
     id: "test-job-1",
-    source: "gradcracker",
+    source: "linkedin",
     title: "Software Engineer",
     employer: "Acme Corporation Ltd",
     location: "London",

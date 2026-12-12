@@ -80,9 +80,9 @@ describe.sequential("Extractor health API routes", () => {
 
   it("returns service unavailable when the extractor run fails", async () => {
     const manifest: ExtractorManifest = {
-      id: "gradcracker",
-      displayName: "Gradcracker",
-      providesSources: ["gradcracker"],
+      id: "jobspy",
+      displayName: "JobSpy",
+      providesSources: ["indeed"],
       run: vi.fn().mockResolvedValue({
         success: false,
         jobs: [],
@@ -91,7 +91,7 @@ describe.sequential("Extractor health API routes", () => {
     };
     mockGetExtractorRegistry.mockResolvedValue(createRegistry([manifest]));
 
-    const res = await fetch(`${baseUrl}/api/gradcracker/health`);
+    const res = await fetch(`${baseUrl}/api/indeed/health`);
     const body = await res.json();
 
     expect(res.status).toBe(503);

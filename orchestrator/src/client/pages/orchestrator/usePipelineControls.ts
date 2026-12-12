@@ -95,6 +95,7 @@ export function usePipelineControls(
     async (config: {
       topN: number;
       minSuitabilityScore: number;
+      enableScoring?: boolean;
       sources: JobSource[];
       experiencePriorities?: import("@shared/types").ExperiencePriority[];
       analytics?: {
@@ -119,11 +120,15 @@ export function usePipelineControls(
         await api.runPipeline({
           topN: config.topN,
           minSuitabilityScore: config.minSuitabilityScore,
+          enableScoring: config.enableScoring,
           sources: config.sources,
           experiencePriorities: config.experiencePriorities,
         });
         toast.message("Pipeline started", {
-          description: `Sources: ${config.sources.join(", ")}. This may take a few minutes.`,
+          description:
+            config.enableScoring === false
+              ? `Sources: ${config.sources.join(", ")}. Scoring is off: jobs are saved without scoring.`
+              : `Sources: ${config.sources.join(", ")}. This may take a few minutes.`,
         });
       } catch (error) {
         setIsPipelineRunning(false);
@@ -177,8 +182,6 @@ export function usePipelineControls(
         searchTerms: values.searchTerms,
         workplaceTypes: values.workplaceTypes,
         jobspyResultsWanted: limits.jobspyResultsWanted,
-        gradcrackerMaxJobsPerTerm: limits.gradcrackerMaxJobsPerTerm,
-        ukvisajobsMaxJobs: limits.ukvisajobsMaxJobs,
         adzunaMaxJobsPerTerm: limits.adzunaMaxJobsPerTerm,
         startupjobsMaxJobsPerTerm: limits.startupjobsMaxJobsPerTerm,
         jobspyCountryIndeed: values.country,
@@ -188,6 +191,7 @@ export function usePipelineControls(
       await startPipelineRun({
         topN: values.topN,
         minSuitabilityScore: values.minSuitabilityScore,
+        enableScoring: values.enableScoring !== false,
         sources: compatibleSources,
         experiencePriorities: values.experiencePriorities,
         analytics: {

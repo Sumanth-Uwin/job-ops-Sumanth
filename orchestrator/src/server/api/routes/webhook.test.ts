@@ -44,6 +44,62 @@ describe.sequential("Webhook API routes", () => {
     expect(goodBody.meta.requestId).toBe("req-webhook-good");
   });
 
+  it("rejects a wrong bearer token", async () => {
+    const res = await fetch(`${baseUrl}/api/webhook/trigger`, {
+      method: "POST",
+      headers: { Authorization: "Bearer secreT" },
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("fails closed when WEBHOOK_SECRET is not configured", async () => {
+    const noSecret = await startServer();
+    try {
+      const headerVariants: Record<string, string>[] = [
+        {},
+        { Authorization: "Bearer " },
+        { Authorization: "Bearer undefined" },
+      ];
+      for (const headers of headerVariants) {
+        const res = await fetch(`${noSecret.baseUrl}/api/webhook/trigger`, {
+          method: "POST",
+          headers,
+        });
+        expect(res.status).toBe(503);
+        const body = await res.json();
+        expect(body.ok).toBe(false);
+        expect(body.error.code).toBe("SERVICE_UNAVAILABLE");
+        expect(body.error.message).toContain("WEBHOOK_SECRET");
+      }
+    } finally {
+      await stopServer(noSecret);
+    }
+  });
+
+  it("accepts the bearer secret without Basic Auth when Basic Auth is enabled", async () => {
+    const authed = await startServer({
+      env: {
+        WEBHOOK_SECRET: "secret",
+        BASIC_AUTH_USER: "user",
+        BASIC_AUTH_PASSWORD: "pass",
+      },
+    });
+    try {
+      const res = await fetch(`${authed.baseUrl}/api/webhook/trigger`, {
+        method: "POST",
+        headers: { Authorization: "Bearer secret" },
+      });
+      expect(res.status).toBe(200);
+
+      const bad = await fetch(`${authed.baseUrl}/api/webhook/trigger`, {
+        method: "POST",
+      });
+      expect(bad.status).toBe(401);
+    } finally {
+      await stopServer(authed);
+    }
+  });
+
   it("enforces webhook auth in demo mode when a secret is configured", async () => {
     const demoServer = await startServer({
       env: {

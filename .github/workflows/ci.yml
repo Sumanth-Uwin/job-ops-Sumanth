@@ -49,14 +49,18 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
+        # npm workspaces that define a `check:types` script. Extractor unit
+        # tests (extractors/*/tests) run in the Tests job via the orchestrator
+        # vitest config. glassdoor-extractor is omitted until its tsconfig
+        # tolerates the missing optional `puppeteer` types.
         project:
           - orchestrator
           - adzuna-extractor
           - hiringcafe-extractor
-          - gradcracker-extractor
+          - icims-extractor
           - startupjobs-extractor
+          - workday-extractor
           - workingnomads-extractor
-          - ukvisajobs-extractor
     steps:
       - uses: actions/checkout@v4
       - name: Setup Node

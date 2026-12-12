@@ -1,109 +1,51 @@
-import { logger } from "@infra/logger";
 import type { ResumeProfile } from "@shared/types";
-import { getSetting } from "@server/repositories/settings";
 import { getStoredLatexProfile } from "./local-profile";
-import { getResume, RxResumeAuthConfigError } from "./rxresume";
-import { getConfiguredRxResumeBaseResumeId } from "./rxresume/baseResumeId";
 import { getJobById } from "@server/repositories/jobs";
 import { getLatexResumeRecord, listLatexResumeRecords } from "@server/repositories/latex-resumes";
 import { listResumeMatchesForJob } from "./resume-recommendation";
 import { parseLatexToProfile } from "./latex-parser";
 
-let cachedProfile: ResumeProfile | null = null;
-let cachedResumeId: string | null = null;
-
 /**
- * Get the base resume profile from RxResume.
+ * Get the base resume profile from the configured LaTeX resume source.
  *
- * Requires rxresumeBaseResumeId to be configured in settings.
- * Results are cached until clearProfileCache() is called.
- *
- * @param forceRefresh Force reload from API.
- * @throws Error if rxresumeBaseResumeId is not configured or API call fails.
+ * @param forceRefresh Ignored — LaTeX profiles are loaded fresh on each call.
+ * @param jobId Optional job id to select a job-specific resume via resume matching.
+ * @throws Error if no LaTeX profile is configured.
  */
 export async function getProfile(forceRefresh = false, jobId?: string): Promise<ResumeProfile> {
-  const profileSource = (await getSetting("profileSource")) ?? "rxresume";
+  void forceRefresh;
 
-  if (profileSource === "latex") {
-    let bestRecord = null;
-    
-    if (jobId) {
-      const job = await getJobById(jobId);
-      if (job) {
-        const matches = await listResumeMatchesForJob(job);
-        if (matches.length > 0) {
-          bestRecord = await getLatexResumeRecord(matches[0].resumeId);
-        }
+  let bestRecord = null;
+
+  if (jobId) {
+    const job = await getJobById(jobId);
+    if (job) {
+      const matches = await listResumeMatchesForJob(job);
+      if (matches.length > 0) {
+        bestRecord = await getLatexResumeRecord(matches[0].resumeId);
       }
     }
-    
-    if (!bestRecord) {
-      const allRecords = await listLatexResumeRecords();
-      if (allRecords.length > 0) {
-        bestRecord = await getLatexResumeRecord(allRecords[0].id);
-      }
-    }
-
-    if (bestRecord) {
-      return parseLatexToProfile(bestRecord.files);
-    }
-
-    const storedLatexProfile = await getStoredLatexProfile();
-    if (!storedLatexProfile?.profile) {
-      throw new Error(
-        "Local LaTeX profile is not configured. Upload and save a LaTeX resume first.",
-      );
-    }
-
-    return storedLatexProfile.profile;
   }
 
-  const { resumeId: rxresumeBaseResumeId } =
-    await getConfiguredRxResumeBaseResumeId();
+  if (!bestRecord) {
+    const allRecords = await listLatexResumeRecords();
+    if (allRecords.length > 0) {
+      bestRecord = await getLatexResumeRecord(allRecords[0].id);
+    }
+  }
 
-  if (!rxresumeBaseResumeId) {
+  if (bestRecord) {
+    return parseLatexToProfile(bestRecord.files);
+  }
+
+  const storedLatexProfile = await getStoredLatexProfile();
+  if (!storedLatexProfile?.profile) {
     throw new Error(
-      "Base resume not configured. Please select a base resume from your RxResume account in Settings.",
+      "Local LaTeX profile is not configured. Upload and save a LaTeX resume first.",
     );
   }
 
-  // Return cached profile if valid
-  if (
-    cachedProfile &&
-    cachedResumeId === rxresumeBaseResumeId &&
-    !forceRefresh
-  ) {
-    return cachedProfile;
-  }
-
-  try {
-    logger.info("Fetching profile from Reactive Resume", {
-      resumeId: rxresumeBaseResumeId,
-    });
-    const resume = forceRefresh
-      ? await getResume(rxresumeBaseResumeId, { forceRefresh: true })
-      : await getResume(rxresumeBaseResumeId);
-
-    if (!resume.data || typeof resume.data !== "object") {
-      throw new Error("Resume data is empty or invalid");
-    }
-
-    cachedProfile = resume.data as unknown as ResumeProfile;
-    cachedResumeId = rxresumeBaseResumeId;
-    logger.info("Profile loaded from Reactive Resume", {
-      resumeId: rxresumeBaseResumeId,
-    });
-    return cachedProfile;
-  } catch (error) {
-    if (error instanceof RxResumeAuthConfigError) {
-      throw new Error(error.message);
-    }
-    logger.error("Failed to load profile from Reactive Resume", {
-      resumeId: rxresumeBaseResumeId,
-      error,
-    });
-    throw error;
-  }
+  return storedLatexProfile.profile;
 }
 
 /**
@@ -115,9 +57,8 @@ export async function getPersonName(): Promise<string> {
 }
 
 /**
- * Clear the profile cache.
+ * Clear the profile cache. No-op since LaTeX profiles are loaded fresh.
  */
 export function clearProfileCache(): void {
-  cachedProfile = null;
-  cachedResumeId = null;
+  // No-op: LaTeX profiles are not cached at this layer.
 }

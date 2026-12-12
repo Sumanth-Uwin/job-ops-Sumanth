@@ -15,7 +15,35 @@ import {
 } from "./services/backup/index";
 import { initializeDemoModeServices } from "./services/demo-mode";
 import { applyStoredEnvOverrides } from "./services/envSettings";
+import { startScrapeScheduler } from "./services/scrape-scheduler";
 import { initialize as initializeVisaSponsors } from "./services/visa-sponsors/index";
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase();
+  return LOOPBACK_HOSTS.has(normalized) || normalized.startsWith("127.");
+}
+
+/**
+ * Exposure policy: when bound to a non-loopback interface without Basic Auth
+ * we log a loud warning instead of refusing to start. In Docker the server must
+ * bind 0.0.0.0 inside the container (HOST=0.0.0.0) while docker-compose
+ * publishes the port on 127.0.0.1 only, so refusing would break the default
+ * container setup. Set BASIC_AUTH_USER / BASIC_AUTH_PASSWORD whenever the port
+ * is reachable from other machines.
+ */
+function warnIfExposedWithoutAuth(host: string): void {
+  if (isLoopbackHost(host)) return;
+  const authEnabled = Boolean(
+    process.env.BASIC_AUTH_USER && process.env.BASIC_AUTH_PASSWORD,
+  );
+  if (authEnabled) return;
+  logger.warn(
+    "SECURITY WARNING: server is listening on a non-loopback interface without Basic Auth. Anyone who can reach this port can read your data, change settings and trigger LLM calls. Set BASIC_AUTH_USER and BASIC_AUTH_PASSWORD, or set HOST=127.0.0.1 (in Docker, publish the port on 127.0.0.1 only).",
+    { host },
+  );
+}
 
 async function startServer() {
   await applyStoredEnvOverrides();
@@ -40,10 +68,13 @@ async function startServer() {
   }
 
   const app = createApp();
-  const PORT = process.env.PORT || 3001;
+  const PORT = Number(process.env.PORT) || 3001;
+  const HOST = process.env.HOST?.trim() || "127.0.0.1";
+  warnIfExposedWithoutAuth(HOST);
 
   // Start server
-  app.listen(PORT, async () => {
+  app.listen(PORT, HOST, async () => {
+    logger.info("Server listening", { host: HOST, port: PORT });
     console.log(`
 ╔═══════════════════════════════════════════════════════════╗
 ║                                                           ║
@@ -110,6 +141,17 @@ async function startServer() {
       }
     } catch (error) {
       logger.warn("Failed to initialize backup service", {
+        error: sanitizeUnknown(error),
+      });
+    }
+
+    // Initialize scrape scheduler for ATS watchlist monitoring
+    try {
+      if (process.env.DEMO_MODE !== "true") {
+        startScrapeScheduler();
+      }
+    } catch (error) {
+      logger.warn("Failed to start scrape scheduler", {
         error: sanitizeUnknown(error),
       });
     }

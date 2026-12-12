@@ -16,6 +16,10 @@ const EXTRACTOR_DIR = join(srcDir, "..");
 const JOBSPY_SCRIPT = join(EXTRACTOR_DIR, "scrape_jobs.py");
 const OUTPUT_DIR = join(EXTRACTOR_DIR, "storage/imports");
 const JOBOPS_PROGRESS_PREFIX = "JOBOPS_PROGRESS ";
+// How often to check shouldCancel() while a Python scrape is in flight.
+export const JOBSPY_CANCEL_POLL_MS = 250;
+// Grace period between SIGTERM and SIGKILL when cancelling a scrape.
+const JOBSPY_KILL_GRACE_MS = 5_000;
 
 export type JobSpyProgressEvent =
   | {
@@ -90,7 +94,6 @@ function toJsonStringOrNull(value: unknown): string | null {
 
 function toJobSource(site: unknown): JobSource | null {
   const raw = toStringOrNull(site)?.toLowerCase();
-  if (raw === "gradcracker") return "gradcracker";
   if (raw === "indeed") return "indeed";
   if (raw === "linkedin") return "linkedin";
   if (raw === "glassdoor") return "glassdoor";
@@ -135,6 +138,7 @@ export interface RunJobSpyOptions {
   linkedinFetchDescription?: boolean;
   isRemote?: boolean;
   onProgress?: (event: JobSpyProgressEvent) => void;
+  shouldCancel?: () => boolean;
 }
 
 export interface JobSpyResult {
@@ -184,11 +188,14 @@ export async function runJobSpy(
 
     for (const searchTerm of searchTerms) {
       for (const location of locations) {
+        // Stop before spawning another scrape; keep jobs already collected.
+        if (options.shouldCancel?.()) return { success: true, jobs };
         runIndex += 1;
         const suffix = `${runIndex}_${slugForFilename(searchTerm)}_${slugForFilename(location)}`;
         const outputCsv = join(OUTPUT_DIR, `jobspy_jobs_${suffix}.csv`);
         const outputJson = join(OUTPUT_DIR, `jobspy_jobs_${suffix}.json`);
 
+        let cancelled = false;
         await new Promise<void>((resolve, reject) => {
           // Auto-detect venv if present, so contributors don't need to set
           // PYTHON_PATH manually. The venv is created once with:
@@ -262,14 +269,45 @@ export async function runJobSpy(
           stdoutRl?.on("line", (line) => handleLine(line, process.stdout));
           stderrRl?.on("line", (line) => handleLine(line, process.stderr));
 
+          // Poll for cancellation so an in-flight scrape is stopped instead of
+          // running to completion after the user cancels.
+          let killTimer: NodeJS.Timeout | null = null;
+          const cancelPoll = options.shouldCancel
+            ? setInterval(() => {
+                if (cancelled || !options.shouldCancel?.()) return;
+                cancelled = true;
+                child.kill("SIGTERM");
+                killTimer = setTimeout(() => {
+                  if (child.exitCode === null && child.signalCode === null) {
+                    child.kill("SIGKILL");
+                  }
+                }, JOBSPY_KILL_GRACE_MS);
+                killTimer.unref?.();
+              }, JOBSPY_CANCEL_POLL_MS)
+            : null;
+
+          const stopWatching = () => {
+            if (cancelPoll) clearInterval(cancelPoll);
+            if (killTimer) clearTimeout(killTimer);
+          };
+
           child.on("close", (code) => {
+            stopWatching();
             stdoutRl?.close();
             stderrRl?.close();
-            if (code === 0) resolve();
+            if (cancelled || code === 0) resolve();
             else reject(new Error(`JobSpy exited with code ${code}`));
           });
-          child.on("error", reject);
+          child.on("error", (error) => {
+            stopWatching();
+            reject(error);
+          });
         });
+
+        if (cancelled) {
+          await removeQuietly(outputJson, outputCsv);
+          return { success: true, jobs };
+        }
 
         const raw = await readFile(outputJson, "utf-8");
         const parsed = JSON.parse(raw) as Array<Record<string, unknown>>;
@@ -281,12 +319,7 @@ export async function runJobSpy(
           jobs.push(job);
         }
 
-        try {
-          await unlink(outputJson);
-          await unlink(outputCsv);
-        } catch {
-          // ignore cleanup errors
-        }
+        await removeQuietly(outputJson, outputCsv);
       }
     }
 
@@ -294,6 +327,16 @@ export async function runJobSpy(
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown error";
     return { success: false, jobs: [], error: message };
+  }
+}
+
+async function removeQuietly(...paths: string[]): Promise<void> {
+  for (const path of paths) {
+    try {
+      await unlink(path);
+    } catch {
+      // ignore cleanup errors (file may not exist)
+    }
   }
 }
 
@@ -355,6 +398,27 @@ function slugForFilename(input: string): string {
   return slug || "term";
 }
 
+// JobSpy's JSON output stores date_posted as epoch milliseconds. Calendar
+// date strings pass through unchanged.
+export function toPostedDate(value: unknown): string | undefined {
+  let millis: number | null = null;
+  if (typeof value === "number") {
+    millis = value;
+  } else if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (/^\d+$/.test(trimmed)) {
+      millis = Number(trimmed);
+    } else {
+      return trimmed;
+    }
+  }
+  if (millis === null || !Number.isFinite(millis)) return undefined;
+  const date = new Date(millis);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString().slice(0, 10);
+}
+
 function mapJobSpyRows(
   parsed: Array<Record<string, unknown>>,
 ): CreateJobInput[] {
@@ -379,7 +443,7 @@ function mapJobSpyRows(
       source,
       sourceJobId: toStringOrNull(row.id) ?? undefined,
       jobUrlDirect: jobUrlDirect ?? undefined,
-      datePosted: toStringOrNull(row.date_posted) ?? undefined,
+      datePosted: toPostedDate(row.date_posted),
       title: toStringOrNull(row.title) ?? "Unknown Title",
       employer: toStringOrNull(row.company) ?? "Unknown Employer",
       employerUrl: toStringOrNull(row.company_url) ?? undefined,

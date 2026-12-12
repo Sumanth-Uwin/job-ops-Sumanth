@@ -12,6 +12,7 @@ vi.mock("@infra/logger", () => ({
 
 vi.mock("@server/repositories/jobs", () => ({
   getUnscoredDiscoveredJobs: vi.fn(),
+  getJobById: vi.fn(),
   updateJob: vi.fn(),
 }));
 
@@ -60,6 +61,9 @@ describe("scoreJobsStep auto-skip behavior", () => {
       }),
     ]);
     vi.mocked(jobsRepo.updateJob).mockResolvedValue(null);
+    vi.mocked(jobsRepo.getJobById).mockImplementation(async (id) =>
+      createJob({ id, status: "discovered" }),
+    );
     vi.mocked(settingsRepo.getSetting).mockResolvedValue(null);
     vi.mocked(scorer.scoreJobSuitability).mockResolvedValue({
       score: 40,
@@ -98,6 +102,47 @@ describe("scoreJobsStep auto-skip behavior", () => {
         threshold: 50,
       }),
     );
+  });
+
+  it("does not overwrite a status the user changed while scoring", async () => {
+    const settingsRepo = await import("@server/repositories/settings");
+    const jobsRepo = await import("@server/repositories/jobs");
+    const { logger } = await import("@infra/logger");
+
+    vi.mocked(settingsRepo.getSetting).mockResolvedValue("50");
+    // The list snapshot says "discovered", but the user moved it to ready.
+    vi.mocked(jobsRepo.getJobById).mockImplementation(async (id) =>
+      createJob({ id, status: "ready" }),
+    );
+
+    await scoreJobsStep({ profile: {} });
+
+    expect(jobsRepo.getJobById).toHaveBeenCalledWith("job-1");
+    const updatePayload = vi.mocked(jobsRepo.updateJob).mock.calls[0][1] as {
+      status?: string;
+      suitabilityScore?: number;
+    };
+    expect(updatePayload.suitabilityScore).toBe(40);
+    expect(updatePayload).not.toHaveProperty("status");
+    expect(logger.info).not.toHaveBeenCalledWith(
+      "Auto-skipped job due to low score",
+      expect.anything(),
+    );
+  });
+
+  it("does not auto-skip a job deleted while scoring", async () => {
+    const settingsRepo = await import("@server/repositories/settings");
+    const jobsRepo = await import("@server/repositories/jobs");
+
+    vi.mocked(settingsRepo.getSetting).mockResolvedValue("50");
+    vi.mocked(jobsRepo.getJobById).mockResolvedValue(null);
+
+    await scoreJobsStep({ profile: {} });
+
+    const updatePayload = vi.mocked(jobsRepo.updateJob).mock.calls[0][1] as {
+      status?: string;
+    };
+    expect(updatePayload).not.toHaveProperty("status");
   });
 
   it("does not auto-skip jobs when score equals threshold", async () => {

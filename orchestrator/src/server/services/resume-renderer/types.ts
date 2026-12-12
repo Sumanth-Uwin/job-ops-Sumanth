@@ -1,3 +1,14 @@
+import type { ResumeProjectCatalogItem } from "@shared/types";
+
+export type RxResumeResolvedMode = "v4" | "v5";
+
+export type PreparedRxResumePdfPayload = {
+  mode: RxResumeResolvedMode;
+  data: Record<string, unknown>;
+  projectCatalog: ResumeProjectCatalogItem[];
+  selectedProjectIds: string[];
+};
+
 export interface LatexResumeContactItem {
   text: string;
   url?: string | null;

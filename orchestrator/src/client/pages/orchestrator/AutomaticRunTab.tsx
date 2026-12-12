@@ -5,7 +5,7 @@ import {
   normalizeCountryKey,
   SUPPORTED_COUNTRY_KEYS,
 } from "@shared/location-support.js";
-import type { AppSettings, JobSource } from "@shared/types";
+import type { AppSettings, ExperiencePriority, JobSource } from "@shared/types";
 import { Loader2, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableDropdown } from "@/components/ui/searchable-dropdown";
 import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import {
   Tooltip,
   TooltipContent,
@@ -46,7 +47,6 @@ import {
   type WorkplaceType,
 } from "./automatic-run";
 import { TokenizedInput } from "./TokenizedInput";
-import type { ExperiencePriority } from "@shared/types";
 
 interface AutomaticRunTabProps {
   open: boolean;
@@ -64,10 +64,13 @@ const DEFAULT_VALUES: AutomaticRunValues = {
   minSuitabilityScore: 50,
   searchTerms: ["web developer"],
   runBudget: 200,
+  enableScoring: true,
   country: "united kingdom",
   cityLocations: [],
   workplaceTypes: ["remote", "hybrid", "onsite"],
-  experiencePriorities: EXPERIENCE_PRIORITY_OPTIONS.map((option) => option.value),
+  experiencePriorities: EXPERIENCE_PRIORITY_OPTIONS.map(
+    (option) => option.value,
+  ),
 };
 
 interface AutomaticRunFormValues {
@@ -81,6 +84,7 @@ interface AutomaticRunFormValues {
   experiencePriorities: ExperiencePriority[];
   searchTerms: string[];
   searchTermDraft: string;
+  enableScoring: boolean;
 }
 
 type AutomaticPresetSelection = AutomaticPresetId | "custom";
@@ -171,6 +175,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       topN: String(DEFAULT_VALUES.topN),
       minSuitabilityScore: String(DEFAULT_VALUES.minSuitabilityScore),
       runBudget: String(DEFAULT_VALUES.runBudget),
+      enableScoring: DEFAULT_VALUES.enableScoring,
       country: DEFAULT_VALUES.country,
       cityLocations: [],
       cityLocationDraft: "",
@@ -191,6 +196,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
   const experiencePriorities = watch("experiencePriorities");
   const searchTerms = watch("searchTerms");
   const searchTermDraft = watch("searchTermDraft");
+  const enableScoring = watch("enableScoring");
 
   useEffect(() => {
     if (!open) return;
@@ -203,8 +209,6 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       settings?.jobspyResultsWanted?.value ??
       settings?.startupjobsMaxJobsPerTerm?.value ??
       settings?.adzunaMaxJobsPerTerm?.value ??
-      settings?.gradcrackerMaxJobsPerTerm?.value ??
-      settings?.ukvisajobsMaxJobs?.value ??
       DEFAULT_VALUES.runBudget;
     const hasExplicitLocationOverride = Boolean(
       settings?.jobspyCountryIndeed?.override ||
@@ -246,6 +250,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       experiencePriorities: DEFAULT_VALUES.experiencePriorities,
       searchTerms: settings?.searchTerms?.value ?? DEFAULT_VALUES.searchTerms,
       searchTermDraft: "",
+      enableScoring: DEFAULT_VALUES.enableScoring,
     });
     setAdvancedOpen(false);
   }, [open, settings, reset]);
@@ -266,6 +271,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
       workplaceTypes: normalizeWorkplaceTypes(workplaceTypes),
       experiencePriorities,
       searchTerms,
+      enableScoring,
     };
   }, [
     topNInput,
@@ -276,6 +282,7 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
     workplaceTypes,
     experiencePriorities,
     searchTerms,
+    enableScoring,
   ]);
 
   const workplaceTypeSelectionInvalid = workplaceTypes.length === 0;
@@ -369,7 +376,8 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
     const next = checked
       ? EXPERIENCE_PRIORITY_OPTIONS.map((option) => option.value).filter(
           (value) =>
-            value === experiencePriority || experiencePriorities.includes(value),
+            value === experiencePriority ||
+            experiencePriorities.includes(value),
         )
       : experiencePriorities.filter((value) => value !== experiencePriority);
 
@@ -520,12 +528,35 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
                         }
                       />
                     </div>
+                    <div className="flex items-start justify-between gap-4 md:col-span-3 rounded-md border p-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="enable-scoring">
+                          Score jobs with AI
+                        </Label>
+                        <p className="text-xs text-muted-foreground">
+                          Off: the run only finds and saves jobs. It skips
+                          scoring, selection and tailored resumes, so no AI
+                          calls are made.
+                        </p>
+                      </div>
+                      <Switch
+                        id="enable-scoring"
+                        checked={enableScoring}
+                        onCheckedChange={(checked) =>
+                          setValue("enableScoring", checked, {
+                            shouldDirty: true,
+                          })
+                        }
+                      />
+                    </div>
                     <div className="space-y-2 md:col-span-3">
                       <Label>Experience priority</Label>
                       <div className="flex flex-wrap gap-4">
                         {EXPERIENCE_PRIORITY_OPTIONS.map((option) => {
                           const checkboxId = `experience-priority-${option.value}`;
-                          const checked = experiencePriorities.includes(option.value);
+                          const checked = experiencePriorities.includes(
+                            option.value,
+                          );
                           return (
                             <div
                               key={option.value}
@@ -552,7 +583,8 @@ export const AutomaticRunTab: React.FC<AutomaticRunTabProps> = ({
                         })}
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        Checked ranges are used in this order when adjusting scores for experience requirements.
+                        Checked ranges are used in this order when adjusting
+                        scores for experience requirements.
                       </p>
                       {experienceSelectionInvalid ? (
                         <p className="text-xs text-destructive">

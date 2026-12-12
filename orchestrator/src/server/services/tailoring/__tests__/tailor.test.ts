@@ -97,12 +97,20 @@ describe("tailorResume", () => {
       summary: "Experienced engineer",
     },
     sections: {
-      skills: { category: "Backend", keywords: ["Python", "REST APIs"] },
+      skills: {
+        items: [
+          { id: "s1", name: "Backend", description: "", level: 0, keywords: ["Python", "REST APIs"], visible: true },
+        ],
+      },
       experience: {
         items: [
           {
+            id: "e1",
             company: "TechCorp",
             position: "Senior Engineer",
+            location: "",
+            date: "",
+            visible: true,
             summary:
               "- Built REST APIs in Python\n- Led backend team of 5\n- 99.9% uptime SLA",
           },
