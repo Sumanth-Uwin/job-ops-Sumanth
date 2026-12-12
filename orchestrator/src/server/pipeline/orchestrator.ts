@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { logger } from "@infra/logger";
 import { trackServerProductEvent } from "@infra/product-analytics";
 import { runWithRequestContext } from "@infra/request-context";
+import { PIPELINE_EXTRACTOR_SOURCE_IDS } from "@shared/extractors";
 import type { PipelineConfig } from "@shared/types";
 import { getDataDir } from "../config/dataDir";
 import * as jobsRepo from "../repositories/jobs";
@@ -26,11 +27,24 @@ import {
   resolveResumeProjectsSettings,
 } from "../services/resumeProjects";
 import { generateTailoring } from "../services/summary";
+import * as savedSearchesRepo from "../repositories/saved-searches";
+import * as searchMatchesRepo from "../repositories/search-matches";
+import { isScoreAllRunning } from "../services/score-all-runner";
+import { resolveExperiencePriorities } from "./experience-priorities";
 import { progressHelpers, resetProgress } from "./progress";
+import { ensureOrphanedRunsReconciled } from "./orphaned-runs";
+import {
+  isPipelineLockHeld,
+  PIPELINE_ALREADY_RUNNING_MESSAGE,
+  releasePipelineLock,
+  SCORE_ALL_BUSY_MESSAGE,
+  tryAcquirePipelineLock,
+} from "./run-state";
 import {
   discoverJobsStep,
   importJobsStep,
   loadProfileStep,
+  matchSavedSearchesStep,
   notifyPipelineWebhookStep,
   processJobsStep,
   scoreJobsStep,
@@ -40,8 +54,7 @@ import {
 const DEFAULT_CONFIG: PipelineConfig = {
   topN: 10,
   minSuitabilityScore: 50,
-  // Keep Glassdoor opt-in via source picker/settings; do not enable by default.
-  sources: ["gradcracker", "indeed", "linkedin", "ukvisajobs"],
+  sources: [...PIPELINE_EXTRACTOR_SOURCE_IDS],
   outputDir: join(getDataDir(), "pdfs"),
   enableCrawling: true,
   enableScoring: true,
@@ -49,10 +62,24 @@ const DEFAULT_CONFIG: PipelineConfig = {
   enableAutoTailoring: true,
 };
 
-// Track if pipeline is currently running
-let isPipelineRunning = false;
+// The lock itself lives in ./run-state so score-all can check it cheaply.
 let activePipelineRunId: string | null = null;
 let cancelRequestedAt: string | null = null;
+
+export {
+  PIPELINE_ALREADY_RUNNING_MESSAGE,
+  SCORE_ALL_BUSY_MESSAGE,
+} from "./run-state";
+export { ensureOrphanedRunsReconciled } from "./orphaned-runs";
+
+export type RunPipelineResult = {
+  success: boolean;
+  jobsDiscovered: number;
+  jobsProcessed: number;
+  error?: string;
+  /** Set when the run was refused because other work holds the lock. */
+  busy?: "pipeline" | "score_all";
+};
 
 class PipelineCancelledError extends Error {
   constructor(message = "Pipeline cancellation requested") {
@@ -69,162 +96,250 @@ function ensureNotCancelled(): void {
 
 /**
  * Run the full job discovery and processing pipeline.
+ *
+ * Every entry point (API route, webhook, CLI) goes through here, so the
+ * pipeline lock and the score-all mutual exclusion are enforced in one place.
  */
 export async function runPipeline(
   config: Partial<PipelineConfig> = {},
-): Promise<{
-  success: boolean;
-  jobsDiscovered: number;
-  jobsProcessed: number;
-  error?: string;
-}> {
-  if (isPipelineRunning) {
+): Promise<RunPipelineResult> {
+  // Score-all and the pipeline both write job scores; never run together.
+  // Both sides check-and-set synchronously, so neither can slip past the other.
+  if (isScoreAllRunning()) {
     return {
       success: false,
       jobsDiscovered: 0,
       jobsProcessed: 0,
-      error: "Pipeline is already running",
+      error: SCORE_ALL_BUSY_MESSAGE,
+      busy: "score_all",
+    };
+  }
+  if (!tryAcquirePipelineLock()) {
+    return {
+      success: false,
+      jobsDiscovered: 0,
+      jobsProcessed: 0,
+      error: PIPELINE_ALREADY_RUNNING_MESSAGE,
+      busy: "pipeline",
     };
   }
 
-  isPipelineRunning = true;
+  // From here on everything is inside try/finally, so the lock is always
+  // released, even when creating the run row fails.
   activePipelineRunId = "pending";
   cancelRequestedAt = null;
-  resetProgress();
-  const mergedConfig = { ...DEFAULT_CONFIG, ...config };
+  let pipelineRunId: string | null = null;
+  try {
+    resetProgress();
+    const mergedConfig = { ...DEFAULT_CONFIG, ...config };
+    const experiencePriorities = resolveExperiencePriorities(
+      mergedConfig.experiencePriorities,
+    );
 
-  const pipelineRun = await pipelineRepo.createPipelineRun();
-  activePipelineRunId = pipelineRun.id;
+    await ensureOrphanedRunsReconciled();
+    const pipelineRun = await pipelineRepo.createPipelineRun();
+    pipelineRunId = pipelineRun.id;
+    activePipelineRunId = pipelineRun.id;
 
-  return runWithRequestContext({ pipelineRunId: pipelineRun.id }, async () => {
-    const pipelineLogger = logger.child({ pipelineRunId: pipelineRun.id });
-    let jobsDiscovered = 0;
-    let jobsProcessed = 0;
-    pipelineLogger.info("Starting pipeline run", {
-      topN: mergedConfig.topN,
-      minSuitabilityScore: mergedConfig.minSuitabilityScore,
-      sources: mergedConfig.sources,
+    return await runWithRequestContext({ pipelineRunId: pipelineRun.id }, () =>
+      executePipelineRun({
+        pipelineRunId: pipelineRun.id,
+        mergedConfig,
+        experiencePriorities,
+      }),
+    );
+  } catch (error) {
+    // Reached when setup fails, or when recording the run outcome fails.
+    const message = error instanceof Error ? error.message : "Unknown error";
+    logger.error("Pipeline run failed outside the run body", {
+      pipelineRunId,
+      error,
+    });
+    if (pipelineRunId) {
+      await pipelineRepo
+        .updatePipelineRun(pipelineRunId, {
+          status: "failed",
+          completedAt: new Date().toISOString(),
+          errorMessage: message,
+        })
+        .catch((updateError) => {
+          logger.error("Failed to mark pipeline run as failed", {
+            pipelineRunId,
+            error: updateError,
+          });
+        });
+    }
+    try {
+      progressHelpers.failed(message);
+    } catch {
+      // Progress reporting must never block lock release.
+    }
+    return {
+      success: false,
+      jobsDiscovered: 0,
+      jobsProcessed: 0,
+      error: message,
+    };
+  } finally {
+    activePipelineRunId = null;
+    cancelRequestedAt = null;
+    releasePipelineLock();
+  }
+}
+
+async function executePipelineRun(args: {
+  pipelineRunId: string;
+  mergedConfig: PipelineConfig;
+  experiencePriorities: PipelineConfig["experiencePriorities"];
+}): Promise<RunPipelineResult> {
+  const { pipelineRunId, mergedConfig, experiencePriorities } = args;
+  const pipelineLogger = logger.child({ pipelineRunId });
+  let jobsDiscovered = 0;
+  let jobsProcessed = 0;
+  pipelineLogger.info("Starting pipeline run", {
+    topN: mergedConfig.topN,
+    minSuitabilityScore: mergedConfig.minSuitabilityScore,
+    sources: mergedConfig.sources,
+  });
+
+  try {
+    ensureNotCancelled();
+    const profile = await loadProfileStep();
+
+    ensureNotCancelled();
+    const { discoveredJobs } = await discoverJobsStep({
+      mergedConfig,
+      shouldCancel: () => cancelRequestedAt !== null,
     });
 
-    try {
-      ensureNotCancelled();
-      const profile = await loadProfileStep();
+    ensureNotCancelled();
+    const { created, newJobIds } = await importJobsStep({ discoveredJobs });
+    jobsDiscovered = created;
 
-      ensureNotCancelled();
-      const { discoveredJobs } = await discoverJobsStep({
-        mergedConfig,
-        shouldCancel: () => cancelRequestedAt !== null,
-      });
+    ensureNotCancelled();
+    await matchSavedSearchesStep({ newJobIds });
 
-      ensureNotCancelled();
-      const { created } = await importJobsStep({ discoveredJobs });
-      jobsDiscovered = created;
+    await pipelineRepo.updatePipelineRun(pipelineRunId, {
+      jobsDiscovered: created,
+    });
 
-      await pipelineRepo.updatePipelineRun(pipelineRun.id, {
-        jobsDiscovered: created,
-      });
-
+    // Scoring feeds selection and tailoring. When it is off, the run stops
+    // after discovery and import, so no AI calls are made.
+    let scoredCount = 0;
+    let processedCount = 0;
+    if (mergedConfig.enableScoring !== false) {
       ensureNotCancelled();
       const { unprocessedJobs, scoredJobs } = await scoreJobsStep({
         profile,
-        experiencePriorities: mergedConfig.experiencePriorities,
+        experiencePriorities,
         shouldCancel: () => cancelRequestedAt !== null,
       });
+      scoredCount = unprocessedJobs.length;
+
+      // With no enabled saved searches, selection is unfiltered (null).
+      const enabledSearches =
+        await savedSearchesRepo.listEnabledSavedSearches();
+      const matchedJobIds =
+        enabledSearches.length > 0
+          ? await searchMatchesRepo.listMatchedJobIds()
+          : null;
 
       ensureNotCancelled();
       const jobsToProcess = selectJobsStep({
         scoredJobs,
         mergedConfig,
+        matchedJobIds,
       });
 
       pipelineLogger.info("Selected jobs for processing", {
         candidates: jobsToProcess.length,
       });
 
-      const { processedCount } = await processJobsStep({
+      const processResult = await processJobsStep({
         jobsToProcess,
         processJob,
         shouldCancel: () => cancelRequestedAt !== null,
       });
-      jobsProcessed = processedCount;
+      processedCount = processResult.processedCount;
+    } else {
+      pipelineLogger.info(
+        "Scoring is off; stopping after discovery and import",
+      );
+    }
+    jobsProcessed = processedCount;
 
-      await pipelineRepo.updatePipelineRun(pipelineRun.id, {
-        status: "completed",
+    await pipelineRepo.updatePipelineRun(pipelineRunId, {
+      status: "completed",
+      completedAt: new Date().toISOString(),
+      jobsProcessed: processedCount,
+    });
+
+    progressHelpers.complete(created, processedCount);
+    pipelineLogger.info("Pipeline run completed", {
+      jobsDiscovered: created,
+      jobsProcessed: processedCount,
+    });
+
+    exportQueueInBackground();
+
+    await notifyPipelineWebhookStep("pipeline.completed", {
+      pipelineRunId,
+      jobsDiscovered: created,
+      jobsScored: scoredCount,
+      jobsProcessed: processedCount,
+    });
+
+    return {
+      success: true,
+      jobsDiscovered: created,
+      jobsProcessed: processedCount,
+    };
+  } catch (error) {
+    if (error instanceof PipelineCancelledError) {
+      const message = "Cancelled by user request";
+      await pipelineRepo.updatePipelineRun(pipelineRunId, {
+        status: "cancelled",
         completedAt: new Date().toISOString(),
-        jobsProcessed: processedCount,
-      });
-
-      progressHelpers.complete(created, processedCount);
-      pipelineLogger.info("Pipeline run completed", {
-        jobsDiscovered: created,
-        jobsProcessed: processedCount,
-      });
-
-      exportQueueInBackground();
-
-      await notifyPipelineWebhookStep("pipeline.completed", {
-        pipelineRunId: pipelineRun.id,
-        jobsDiscovered: created,
-        jobsScored: unprocessedJobs.length,
-        jobsProcessed: processedCount,
-      });
-
-      return {
-        success: true,
-        jobsDiscovered: created,
-        jobsProcessed: processedCount,
-      };
-    } catch (error) {
-      if (error instanceof PipelineCancelledError) {
-        const message = "Cancelled by user request";
-        await pipelineRepo.updatePipelineRun(pipelineRun.id, {
-          status: "cancelled",
-          completedAt: new Date().toISOString(),
-          jobsDiscovered,
-          jobsProcessed,
-          errorMessage: message,
-        });
-        progressHelpers.cancelled(message);
-        pipelineLogger.info("Pipeline run cancelled", {
-          jobsDiscovered,
-          jobsProcessed,
-        });
-        return {
-          success: false,
-          jobsDiscovered,
-          jobsProcessed,
-          error: message,
-        };
-      }
-
-      const message = error instanceof Error ? error.message : "Unknown error";
-
-      await pipelineRepo.updatePipelineRun(pipelineRun.id, {
-        status: "failed",
-        completedAt: new Date().toISOString(),
+        jobsDiscovered,
+        jobsProcessed,
         errorMessage: message,
       });
-
-      progressHelpers.failed(message);
-      pipelineLogger.error("Pipeline run failed", error);
-
-      await notifyPipelineWebhookStep("pipeline.failed", {
-        pipelineRunId: pipelineRun.id,
-        error: message,
+      progressHelpers.cancelled(message);
+      pipelineLogger.info("Pipeline run cancelled", {
+        jobsDiscovered,
+        jobsProcessed,
       });
-
       return {
         success: false,
         jobsDiscovered,
         jobsProcessed,
         error: message,
       };
-    } finally {
-      isPipelineRunning = false;
-      activePipelineRunId = null;
-      cancelRequestedAt = null;
     }
-  });
+
+    const message = error instanceof Error ? error.message : "Unknown error";
+
+    await pipelineRepo.updatePipelineRun(pipelineRunId, {
+      status: "failed",
+      completedAt: new Date().toISOString(),
+      errorMessage: message,
+    });
+
+    progressHelpers.failed(message);
+    pipelineLogger.error("Pipeline run failed", error);
+
+    await notifyPipelineWebhookStep("pipeline.failed", {
+      pipelineRunId,
+      error: message,
+    });
+
+    return {
+      success: false,
+      jobsDiscovered,
+      jobsProcessed,
+      error: message,
+    };
+  }
 }
 
 function exportQueueInBackground(): void {
@@ -280,7 +395,14 @@ export async function summarizeJob(
       let tailoredSummary = job.tailoredSummary;
       let tailoredHeadline = job.tailoredHeadline;
       let tailoredSkills = job.tailoredSkills;
-      let tailoredExperience: string | null | undefined = (job as any).tailoredExperience;
+      let tailoredExperience: string | null | undefined = (job as any)
+        .tailoredExperience;
+      let tailoredProjects: string | null | undefined = (job as any)
+        .tailoredProjects;
+      let tailoredEducation: string | null | undefined = (job as any)
+        .tailoredEducation;
+      let tailoredCertifications: string | null | undefined = (job as any)
+        .tailoredCertifications;
 
       if (!tailoredSummary || !tailoredHeadline || options?.force) {
         jobLogger.info("Generating tailoring content");
@@ -293,7 +415,20 @@ export async function summarizeJob(
           tailoredHeadline = tailoringResult.data.headline;
           tailoredSkills = JSON.stringify(tailoringResult.data.skills);
           if (tailoringResult.data.experience) {
-            tailoredExperience = JSON.stringify(tailoringResult.data.experience);
+            tailoredExperience = JSON.stringify(
+              tailoringResult.data.experience,
+            );
+          }
+          if (tailoringResult.data.projects) {
+            tailoredProjects = JSON.stringify(tailoringResult.data.projects);
+          }
+          if (tailoringResult.data.education) {
+            tailoredEducation = JSON.stringify(tailoringResult.data.education);
+          }
+          if (tailoringResult.data.certifications) {
+            tailoredCertifications = JSON.stringify(
+              tailoringResult.data.certifications,
+            );
           }
         } else if (options?.force || !tailoredSummary || !tailoredHeadline) {
           return {
@@ -343,6 +478,9 @@ export async function summarizeJob(
         tailoredHeadline: tailoredHeadline ?? undefined,
         tailoredSkills: tailoredSkills ?? undefined,
         tailoredExperience: tailoredExperience ?? undefined,
+        tailoredProjects: tailoredProjects ?? undefined,
+        tailoredEducation: tailoredEducation ?? undefined,
+        tailoredCertifications: tailoredCertifications ?? undefined,
         selectedProjectIds: selectedProjectIds ?? undefined,
       });
 
@@ -427,7 +565,7 @@ export async function processJob(
  * Check if pipeline is currently running.
  */
 export function getPipelineStatus(): { isRunning: boolean } {
-  return { isRunning: isPipelineRunning };
+  return { isRunning: isPipelineLockHeld() };
 }
 
 export function requestPipelineCancel(): {
@@ -435,7 +573,7 @@ export function requestPipelineCancel(): {
   pipelineRunId: string | null;
   alreadyRequested: boolean;
 } {
-  if (!isPipelineRunning) {
+  if (!isPipelineLockHeld()) {
     return { accepted: false, pipelineRunId: null, alreadyRequested: false };
   }
 

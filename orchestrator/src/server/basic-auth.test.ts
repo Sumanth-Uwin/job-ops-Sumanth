@@ -161,4 +161,76 @@ describe.sequential("Basic Auth read-only enforcement", () => {
     expect(next).toHaveBeenCalledOnce();
     expect(res.status).not.toHaveBeenCalled();
   });
+  it("requires auth for /pdfs and asks the browser to prompt", () => {
+    process.env.BASIC_AUTH_USER = "user";
+    process.env.BASIC_AUTH_PASSWORD = "pass";
+
+    const { middleware } = createBasicAuthGuard();
+    const req = createMockRequest({
+      method: "GET",
+      path: "/pdfs/resume_job-1.pdf",
+    });
+    const res = createMockResponse();
+    const next = vi.fn() as NextFunction;
+
+    middleware(req, res, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(401);
+    expect(res.setHeader).toHaveBeenCalledWith(
+      "WWW-Authenticate",
+      expect.stringContaining("Basic"),
+    );
+
+    const authedReq = createMockRequest({
+      method: "GET",
+      path: "/pdfs/resume_job-1.pdf",
+      authorization: buildAuthHeader("user", "pass"),
+    });
+    const authedNext = vi.fn() as NextFunction;
+    middleware(authedReq, createMockResponse(), authedNext);
+    expect(authedNext).toHaveBeenCalledOnce();
+  });
+
+  it("rejects wrong credentials", () => {
+    process.env.BASIC_AUTH_USER = "user";
+    process.env.BASIC_AUTH_PASSWORD = "pass";
+
+    const { middleware } = createBasicAuthGuard();
+    for (const authorization of [
+      buildAuthHeader("user", "pas"),
+      buildAuthHeader("user", "pass2"),
+      buildAuthHeader("usr", "pass"),
+      buildAuthHeader("", ""),
+      "Basic !!!",
+      "Bearer pass",
+    ]) {
+      const res = createMockResponse();
+      const next = vi.fn() as NextFunction;
+      middleware(
+        createMockRequest({ method: "GET", path: "/api/jobs", authorization }),
+        res,
+        next,
+      );
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(401);
+    }
+  });
+
+  it("exempts the webhook trigger (it has its own bearer secret)", () => {
+    process.env.BASIC_AUTH_USER = "user";
+    process.env.BASIC_AUTH_PASSWORD = "pass";
+
+    const { middleware } = createBasicAuthGuard();
+    const req = createMockRequest({
+      method: "POST",
+      path: "/api/webhook/trigger",
+    });
+    const res = createMockResponse();
+    const next = vi.fn() as NextFunction;
+
+    middleware(req, res, next);
+
+    expect(next).toHaveBeenCalledOnce();
+  });
 });

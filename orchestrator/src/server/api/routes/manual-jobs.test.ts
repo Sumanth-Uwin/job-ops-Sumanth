@@ -27,6 +27,27 @@ describe.sequential("Manual jobs API routes", () => {
       expect(res.status).toBe(400);
     });
 
+    it.each([
+      "http://127.0.0.1:3001/api/settings",
+      "http://localhost/",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://[::1]/",
+      "http://10.0.0.1/",
+      "file:///etc/passwd",
+      "ftp://example.com/job",
+    ])("blocks unsafe URL %s (SSRF guard)", async (url) => {
+      const res = await fetch(`${baseUrl}/api/manual-jobs/fetch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.ok).toBe(false);
+      expect(body.error.code).toBe("INVALID_REQUEST");
+    });
+
     it("rejects empty payload", async () => {
       const res = await fetch(`${baseUrl}/api/manual-jobs/fetch`, {
         method: "POST",

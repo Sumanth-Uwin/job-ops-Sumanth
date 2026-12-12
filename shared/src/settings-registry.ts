@@ -247,26 +247,10 @@ export const settingsRegistry = {
       return value ? JSON.stringify(value) : null;
     },
   },
-  rxresumeMode: {
-    kind: "typed" as const,
-    schema: z.enum(["v4", "v5"]),
-    default: (): "v4" | "v5" =>
-      (typeof process !== "undefined"
-        ? process.env.RXRESUME_MODE
-        : undefined) === "v4"
-        ? "v4"
-        : "v5",
-    parse: (raw: string | undefined): "v4" | "v5" | null => {
-      if (!raw) return null;
-      return raw === "v4" || raw === "v5" ? raw : null;
-    },
-    serialize: (value: "v4" | "v5" | null | undefined): string | null =>
-      value ?? null,
-  },
   profileSource: {
     kind: "typed" as const,
     schema: z.enum(PROFILE_SOURCE_VALUES),
-    default: (): ProfileSource => "rxresume",
+    default: (): ProfileSource => "latex",
     parse: parseProfileSourceOrNull,
     serialize: (value: ProfileSource | null | undefined): string | null =>
       value ?? null,
@@ -274,17 +258,10 @@ export const settingsRegistry = {
   pdfRenderer: {
     kind: "typed" as const,
     schema: z.enum(PDF_RENDERER_VALUES),
-    default: (): PdfRenderer => "rxresume",
+    default: (): PdfRenderer => "latex",
     parse: parsePdfRendererOrNull,
     serialize: (value: PdfRenderer | null | undefined): string | null =>
       value ?? null,
-  },
-  ukvisajobsMaxJobs: {
-    kind: "typed" as const,
-    schema: z.number().int().min(1).max(1000),
-    default: (): number => 50,
-    parse: parseIntOrNull,
-    serialize: serializeNullableNumber,
   },
   adzunaMaxJobsPerTerm: {
     kind: "typed" as const,
@@ -296,13 +273,6 @@ export const settingsRegistry = {
           : "50",
         10,
       ),
-    parse: parseIntOrNull,
-    serialize: serializeNullableNumber,
-  },
-  gradcrackerMaxJobsPerTerm: {
-    kind: "typed" as const,
-    schema: z.number().int().min(1).max(1000),
-    default: (): number => 50,
     parse: parseIntOrNull,
     serialize: serializeNullableNumber,
   },
@@ -604,68 +574,6 @@ export const settingsRegistry = {
   },
 
   // --- Simple Strings ---
-  rxresumeBaseResumeId: {
-    kind: "string" as const,
-    schema: z.string().trim().max(200),
-  },
-  rxresumeBaseResumeIdV4: {
-    kind: "string" as const,
-    schema: z.string().trim().max(200),
-  },
-  rxresumeBaseResumeIdV5: {
-    kind: "string" as const,
-    schema: z.string().trim().max(200),
-  },
-  rxresumeEmail: {
-    kind: "string" as const,
-    envKey: "RXRESUME_EMAIL",
-    schema: z.string().trim().max(200),
-  },
-  rxresumeUrl: {
-    kind: "string" as const,
-    envKey: "RXRESUME_URL",
-    schema: z.preprocess(
-      (value) => (value === "" ? null : value),
-      z.string().trim().url().max(2000).nullable(),
-    ),
-  },
-  ukvisajobsEmail: {
-    kind: "string" as const,
-    envKey: "UKVISAJOBS_EMAIL",
-    schema: z.string().trim().max(200),
-  },
-  adzunaAppId: {
-    kind: "string" as const,
-    envKey: "ADZUNA_APP_ID",
-    schema: z.string().trim().max(200),
-  },
-  basicAuthUser: {
-    kind: "string" as const,
-    envKey: "BASIC_AUTH_USER",
-    schema: z.string().trim().max(200),
-  },
-
-  // --- Secrets ---
-  llmApiKey: {
-    kind: "secret" as const,
-    envKey: "LLM_API_KEY",
-    schema: z.string().trim().max(2000),
-  },
-  rxresumePassword: {
-    kind: "secret" as const,
-    envKey: "RXRESUME_PASSWORD",
-    schema: z.string().trim().max(2000),
-  },
-  rxresumeApiKey: {
-    kind: "secret" as const,
-    envKey: "RXRESUME_API_KEY",
-    schema: z.string().trim().max(2000),
-  },
-  ukvisajobsPassword: {
-    kind: "secret" as const,
-    envKey: "UKVISAJOBS_PASSWORD",
-    schema: z.string().trim().max(2000),
-  },
   adzunaAppKey: {
     kind: "secret" as const,
     envKey: "ADZUNA_APP_KEY",
@@ -680,6 +588,61 @@ export const settingsRegistry = {
     kind: "secret" as const,
     envKey: "WEBHOOK_SECRET",
     schema: z.string().trim().max(2000),
+  },
+  icimsWatchlist: {
+    kind: "string" as const,
+    schema: z.string().max(50000),
+  },
+  llmApiKey: {
+    kind: "secret" as const,
+    envKey: "LLM_API_KEY",
+    schema: z.string().trim().max(2000),
+  },
+  basicAuthUser: {
+    kind: "string" as const,
+    envKey: "BASIC_AUTH_USER",
+    schema: z.string().trim().max(2000),
+  },
+  adzunaAppId: {
+    kind: "string" as const,
+    envKey: "ADZUNA_APP_ID",
+    schema: z.string().trim().max(2000),
+  },
+  workdayWatchlist: {
+    kind: "string" as const,
+    schema: z.string().max(50000),
+  },
+  // Company list for the ATS-board extractor, built from the watchlist.
+  atsTargets: {
+    kind: "string" as const,
+    schema: z.string().max(200000),
+  },
+  // Company list for the Phenom extractor, built from the watchlist.
+  phenomWatchlist: {
+    kind: "string" as const,
+    schema: z.string().max(200000),
+  },
+  // Company list for the SuccessFactors extractor, built from the watchlist.
+  successfactorsWatchlist: {
+    kind: "string" as const,
+    schema: z.string().max(200000),
+  },
+  // "1" once the company seed file has been copied into the watchlist.
+  targetsSeeded: {
+    kind: "string" as const,
+    schema: z.string().max(10),
+  },
+  scrapeScheduleEnabled: {
+    kind: "string" as const,
+    schema: z.string().max(10),
+  },
+  scrapeScheduleIntervalHours: {
+    kind: "string" as const,
+    schema: z.string().max(20),
+  },
+  scrapeScheduleNextRunAt: {
+    kind: "string" as const,
+    schema: z.string().max(50),
   },
 
   // --- Aliases ---

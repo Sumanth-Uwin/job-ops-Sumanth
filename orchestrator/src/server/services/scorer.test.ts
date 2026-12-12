@@ -702,3 +702,215 @@ describe("salary penalty", () => {
     });
   });
 });
+
+describe("failOnMock", () => {
+  beforeEach(async () => {
+    const settingsModule = await import("./settings");
+    vi.spyOn(settingsModule, "getEffectiveSettings").mockResolvedValue({
+      penalizeMissingSalary: { value: false, default: false, override: null },
+      missingSalaryPenalty: { value: 10, default: 10, override: null },
+    } as any);
+    const settingsRepo = await import("../repositories/settings");
+    vi.spyOn(settingsRepo, "getSetting").mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const job = () =>
+    createJob({ id: "job-fail", title: "Software Engineer", salary: "100k" });
+
+  it("throws ScoringUnavailableError(no_api_key) when the API key is missing", async () => {
+    const { scoreJobSuitability, ScoringUnavailableError } = await import(
+      "./scorer"
+    );
+    const { LlmService } = await import("./llm/service");
+    vi.spyOn(LlmService.prototype, "callJson").mockResolvedValue({
+      success: false,
+      error: "LLM API key not configured",
+    });
+
+    const promise = scoreJobSuitability(job(), {}, { failOnMock: true });
+    await expect(promise).rejects.toBeInstanceOf(ScoringUnavailableError);
+    await expect(promise).rejects.toMatchObject({
+      reason: "no_api_key",
+      jobId: "job-fail",
+    });
+  });
+
+  it("throws llm_error when the LLM call fails", async () => {
+    const { scoreJobSuitability } = await import("./scorer");
+    const { LlmService } = await import("./llm/service");
+    vi.spyOn(LlmService.prototype, "callJson").mockResolvedValue({
+      success: false,
+      error: "upstream 500",
+    });
+
+    await expect(
+      scoreJobSuitability(job(), {}, { failOnMock: true }),
+    ).rejects.toMatchObject({
+      name: "ScoringUnavailableError",
+      reason: "llm_error",
+    });
+  });
+
+  it("wraps a thrown LLM exception", async () => {
+    const { scoreJobSuitability } = await import("./scorer");
+    const { LlmService } = await import("./llm/service");
+    vi.spyOn(LlmService.prototype, "callJson").mockRejectedValue(
+      new Error("network down"),
+    );
+
+    await expect(
+      scoreJobSuitability(job(), {}, { failOnMock: true }),
+    ).rejects.toMatchObject({ reason: "llm_error" });
+  });
+
+  it("throws invalid_response when no numeric score is returned", async () => {
+    const { scoreJobSuitability } = await import("./scorer");
+    const { LlmService } = await import("./llm/service");
+    vi.spyOn(LlmService.prototype, "callJson").mockResolvedValue({
+      success: true,
+      data: { score: Number.NaN, reason: "?" },
+    });
+
+    await expect(
+      scoreJobSuitability(job(), {}, { failOnMock: true }),
+    ).rejects.toMatchObject({ reason: "invalid_response" });
+  });
+
+  it("still returns a real LLM score when failOnMock is set", async () => {
+    const { scoreJobSuitability } = await import("./scorer");
+    const { LlmService } = await import("./llm/service");
+    vi.spyOn(LlmService.prototype, "callJson").mockResolvedValue({
+      success: true,
+      data: { score: 77, reason: "Solid" },
+    });
+
+    const result = await scoreJobSuitability(job(), {}, { failOnMock: true });
+    expect(result).toEqual({ score: 77, reason: "Solid" });
+  });
+
+  it("defaults to the mock fallback when failOnMock is not set", async () => {
+    const { scoreJobSuitability } = await import("./scorer");
+    const { LlmService } = await import("./llm/service");
+    vi.spyOn(LlmService.prototype, "callJson").mockResolvedValue({
+      success: false,
+      error: "LLM API key not configured",
+    });
+
+    const result = await scoreJobSuitability(job(), {});
+    expect(result.reason).toContain("keyword matching");
+  });
+});
+
+describe("scoreJobHeuristic", () => {
+  const profile = {
+    basics: { label: "Full Stack Developer" },
+    sections: {
+      skills: {
+        items: [
+          { name: "Languages", keywords: ["TypeScript", "Python"] },
+          { name: "React", keywords: ["Redux"] },
+          { name: "Kubernetes", keywords: [] },
+        ],
+      },
+      experience: {
+        items: [
+          {
+            position: "Backend Engineer",
+            summary: "Built payment microservices with PostgreSQL",
+          },
+        ],
+      },
+    },
+  };
+
+  it("is deterministic and labels itself as a heuristic", async () => {
+    const { scoreJobHeuristic } = await import("./scorer");
+    const job = createJob({
+      title: "Backend Engineer",
+      jobDescription: "We use TypeScript and PostgreSQL microservices.",
+      salary: "100k",
+    });
+    const a = scoreJobHeuristic(job, profile);
+    const b = scoreJobHeuristic(job, profile);
+    expect(a).toEqual(b);
+    expect(a.score).toBeGreaterThanOrEqual(0);
+    expect(a.score).toBeLessThanOrEqual(100);
+    expect(a.reason).toMatch(/^Heuristic score \(no LLM\)/);
+    expect(a.reason).toContain("TypeScript");
+  });
+
+  it("rewards jobs that match more profile skills", async () => {
+    const { scoreJobHeuristic } = await import("./scorer");
+    const strong = createJob({
+      title: "Platform Engineer",
+      jobDescription: "TypeScript, Python, React, Redux and Kubernetes.",
+      salary: "100k",
+    });
+    const weak = createJob({
+      title: "Platform Engineer",
+      jobDescription: "Java, Spring and Oracle databases.",
+      salary: "100k",
+    });
+    const strongResult = scoreJobHeuristic(strong, profile);
+    const weakResult = scoreJobHeuristic(weak, profile);
+    expect(strongResult.score).toBeGreaterThan(weakResult.score);
+    expect(strongResult.reason).toContain("5 of");
+    expect(weakResult.reason).toContain("0 of");
+  });
+
+  it("uses whole-token matching, not substrings", async () => {
+    const { scoreJobHeuristic } = await import("./scorer");
+    const webProfile = { sections: { skills: { items: ["Webflow", "Java"] } } };
+    const job = createJob({
+      title: "Designer",
+      jobDescription: "Maintain our website and JavaScript widgets.",
+      salary: "100k",
+    });
+    const result = scoreJobHeuristic(job, webProfile);
+    expect(result.reason).toContain("0 of 2 profile skills");
+  });
+
+  it("applies the experience-priority adjustment", async () => {
+    const { scoreJobHeuristic } = await import("./scorer");
+    const job = createJob({
+      title: "Junior Developer",
+      jobDescription: "Entry level role using React.",
+      salary: "100k",
+    });
+    const base = scoreJobHeuristic(job, profile);
+    const boosted = scoreJobHeuristic(job, profile, {
+      experiencePriorities: ["entry_level"],
+    });
+    expect(boosted.score).toBe(Math.min(100, base.score + 12));
+    expect(boosted.reason).toContain("Boosted");
+  });
+
+  it("applies the missing-salary penalty when enabled", async () => {
+    const { scoreJobHeuristic } = await import("./scorer");
+    const job = createJob({
+      title: "Backend Engineer",
+      jobDescription: "TypeScript Python React Redux Kubernetes PostgreSQL",
+      salary: null,
+    });
+    const base = scoreJobHeuristic(job, profile);
+    const penalized = scoreJobHeuristic(job, profile, {
+      penalizeMissingSalary: true,
+      missingSalaryPenalty: 10,
+    });
+    expect(penalized.score).toBe(Math.max(0, base.score - 10));
+    expect(penalized.reason).toContain("missing salary information");
+  });
+
+  it("handles an empty profile", async () => {
+    const { scoreJobHeuristic } = await import("./scorer");
+    const result = scoreJobHeuristic(
+      createJob({ title: "Engineer", salary: "100k" }),
+      {},
+    );
+    expect(result.reason).toContain("no profile skills to compare");
+  });
+});

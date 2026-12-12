@@ -105,11 +105,6 @@ const settingsResponse = {
   settings: {
     llmProvider: { value: "openrouter", default: "openrouter", override: null },
     llmApiKeyHint: null,
-    rxresumeEmail: "",
-    rxresumeUrl: "",
-    rxresumeApiKeyHint: null,
-    rxresumePasswordHint: null,
-    rxresumeBaseResumeId: null,
   },
   isLoading: false,
   refreshSettings: vi.fn(),
@@ -186,67 +181,18 @@ describe("OnboardingGate", () => {
         llmProvider: { value: "ollama", default: "ollama", override: null },
       },
     } as any);
-    vi.mocked(api.validateRxresume).mockResolvedValue({
-      valid: false,
-      message: "Missing",
-    });
     vi.mocked(api.validateResumeConfig).mockResolvedValue({
-      valid: true,
-      message: null,
+      valid: false,
+      message: "No LaTeX profile saved. Upload a resume first.",
     });
 
     render(<OnboardingGate />);
 
     await waitFor(() => expect(api.validateResumeConfig).toHaveBeenCalled());
     expect(api.validateLlm).not.toHaveBeenCalled();
-    expect(api.validateRxresume).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(screen.getByText("Welcome to Job Ops")).toBeInTheDocument();
     });
     expect(screen.queryByText("LLM API key")).not.toBeInTheDocument();
-  });
-
-  it("renders the RxResume URL field and includes it in validation", async () => {
-    vi.mocked(useSettings).mockReturnValue({
-      ...settingsResponse,
-      settings: {
-        ...settingsResponse.settings,
-        rxresumeUrl: "https://resume.example.com",
-        rxresumeApiKeyHint: "abcd1234",
-      },
-    } as any);
-    vi.mocked(api.validateLlm).mockResolvedValue({
-      valid: false,
-      message: "Invalid",
-    });
-    vi.mocked(api.validateRxresume).mockResolvedValue({
-      valid: true,
-      message: null,
-    });
-    vi.mocked(api.validateResumeConfig).mockResolvedValue({
-      valid: true,
-      message: null,
-    });
-
-    render(<OnboardingGate />);
-
-    await waitFor(() =>
-      expect(screen.getByLabelText("RxResume URL")).toBeInTheDocument(),
-    );
-    await waitFor(() =>
-      expect(api.validateRxresume).toHaveBeenCalledWith(
-        expect.objectContaining({
-          baseUrl: "https://resume.example.com",
-        }),
-      ),
-    );
-
-    fireEvent.change(screen.getByLabelText("RxResume URL"), {
-      target: { value: "https://self-hosted.example.com" },
-    });
-
-    expect(
-      screen.getByDisplayValue("https://self-hosted.example.com"),
-    ).toBeInTheDocument();
   });
 });

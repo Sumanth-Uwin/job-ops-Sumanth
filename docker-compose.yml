@@ -10,7 +10,8 @@ services:
     image: ghcr.io/dakheera47/job-ops:latest
     container_name: job-ops
     ports:
-      - "3005:3001"
+      # Bound to loopback only; put a reverse proxy in front to expose it.
+      - "127.0.0.1:3005:3001"
     volumes:
       # Persist database and generated PDFs
       - ./data:/app/data
@@ -46,22 +47,17 @@ services:
         - path: ./visa-sponsor-providers
           target: /app/visa-sponsor-providers
           action: sync+restart
-        # Sync extractor changes
-        - path: ./extractors/gradcracker/src
-          target: /app/extractors/gradcracker/src
+        # Sync extractor sources (manifests, src/, and JobSpy's Python script).
+        # Dependency changes in an extractor package.json need a rebuild.
+        - path: ./extractors
+          target: /app/extractors
           action: sync+restart
-        - path: ./extractors/hiringcafe/src
-          target: /app/extractors/hiringcafe/src
-          action: sync+restart
-        - path: ./extractors/ukvisajobs/src
-          target: /app/extractors/ukvisajobs/src
-          action: sync+restart
-        - path: ./extractors/workingnomads/src
-          target: /app/extractors/workingnomads/src
-          action: sync+restart
-        - path: ./extractors/jobspy
-          target: /app/extractors/jobspy
-          action: sync+restart
+          ignore:
+            - "**/node_modules/"
+            - "**/storage/"
+            - "**/tests/"
+            - "**/.venv/"
+            - "**/__pycache__/"
 
 # Volumes for data persistence
 volumes:

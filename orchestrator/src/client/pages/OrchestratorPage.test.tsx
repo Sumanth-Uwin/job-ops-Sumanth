@@ -55,7 +55,7 @@ let mockPipelineTerminalEvent: {
   token: number;
 } | null = null;
 let mockPipelineSources = ["linkedin"] as Array<
-  "gradcracker" | "indeed" | "linkedin" | "ukvisajobs" | "adzuna" | "hiringcafe"
+  "indeed" | "linkedin" | "glassdoor" | "adzuna" | "hiringcafe"
 >;
 let mockAutomaticRunValues: AutomaticRunValues = {
   topN: 12,
@@ -111,25 +111,42 @@ const createMatchMedia = (matches: boolean | Record<string, boolean>) =>
     dispatchEvent: vi.fn(),
   }));
 
+let lastFeedFilters: Record<string, unknown> | undefined;
+
 vi.mock("./orchestrator/useOrchestratorData", () => ({
-  useOrchestratorData: () => ({
-    jobs: mockJobs,
-    selectedJob: mockSelectedJob,
-    stats: {
-      discovered: 1,
-      processing: 1,
-      ready: 1,
-      applied: 0,
-      skipped: 0,
-      expired: 0,
-    },
-    isLoading: false,
-    isPipelineRunning: mockIsPipelineRunning,
-    setIsPipelineRunning: vi.fn(),
-    pipelineTerminalEvent: mockPipelineTerminalEvent,
-    setIsRefreshPaused: vi.fn(),
-    loadJobs: vi.fn(),
-  }),
+  useOrchestratorData: (
+    _selectedJobId: string | null,
+    feedFilters?: Record<string, unknown>,
+  ) => {
+    lastFeedFilters = feedFilters;
+    return {
+      jobs: mockJobs,
+      selectedJob: mockSelectedJob,
+      stats: {
+        discovered: 1,
+        processing: 1,
+        ready: 1,
+        applied: 0,
+        skipped: 0,
+        expired: 0,
+      },
+      openStatusCounts: {
+        discovered: 7,
+        processing: 1,
+        ready: 4,
+        applied: 2,
+        in_progress: 0,
+        skipped: 0,
+        expired: 0,
+      },
+      isLoading: false,
+      isPipelineRunning: mockIsPipelineRunning,
+      setIsPipelineRunning: vi.fn(),
+      pipelineTerminalEvent: mockPipelineTerminalEvent,
+      setIsRefreshPaused: vi.fn(),
+      loadJobs: vi.fn(),
+    };
+  },
 }));
 
 vi.mock("../hooks/useDemoInfo", () => ({
@@ -153,10 +170,7 @@ vi.mock("./orchestrator/usePipelineSources", () => ({
 
 vi.mock("../hooks/useSettings", () => ({
   useSettings: () => ({
-    settings: {
-      ukvisajobsEmail: null,
-      ukvisajobsPasswordHint: null,
-    },
+    settings: {},
     refreshSettings: vi.fn(),
   }),
 }));
@@ -212,7 +226,9 @@ vi.mock("./orchestrator/OrchestratorFilters", () => ({
     onSortChange,
     sourcesWithJobs,
     filteredCount,
+    counts,
   }: {
+    counts: Record<FilterTab, number>;
     onTabChange: (t: FilterTab) => void;
     onOpenCommandBar: () => void;
     onSourceFilterChange: (source: string) => void;
@@ -230,6 +246,7 @@ vi.mock("./orchestrator/OrchestratorFilters", () => ({
     <div data-testid="filters">
       <div data-testid="sources-with-jobs">{sourcesWithJobs.join(",")}</div>
       <div data-testid="filtered-count">{filteredCount}</div>
+      <div data-testid="tab-counts">{JSON.stringify(counts)}</div>
       <button type="button" onClick={() => onTabChange("discovered")}>
         To Discovered
       </button>
@@ -574,11 +591,10 @@ describe("OrchestratorPage", () => {
       expect(locationText).not.toContain("salaryMode=");
       expect(locationText).not.toContain("salaryMin=");
       expect(locationText).not.toContain("salaryMax=");
-      expect(locationText).not.toContain("q=");
     });
   });
 
-  it("removes legacy q query params on load", async () => {
+  it("preserves q search query param on load", async () => {
     window.matchMedia = createMatchMedia(
       true,
     ) as unknown as typeof window.matchMedia;
@@ -596,7 +612,7 @@ describe("OrchestratorPage", () => {
     await waitFor(() => {
       const locationText = screen.getByTestId("location").textContent || "";
       expect(locationText).toContain("sort=title-asc");
-      expect(locationText).not.toContain("q=");
+      expect(locationText).toContain("q=backend");
     });
   });
 
@@ -755,8 +771,6 @@ describe("OrchestratorPage", () => {
         searchTerms: ["backend"],
         workplaceTypes: ["remote", "hybrid", "onsite"],
         jobspyResultsWanted: 150,
-        gradcrackerMaxJobsPerTerm: 150,
-        ukvisajobsMaxJobs: 150,
         adzunaMaxJobsPerTerm: 150,
         startupjobsMaxJobsPerTerm: 150,
         jobspyCountryIndeed: "united kingdom",
@@ -766,6 +780,7 @@ describe("OrchestratorPage", () => {
     expect(api.runPipeline).toHaveBeenCalledWith({
       topN: 12,
       minSuitabilityScore: 55,
+      enableScoring: true,
       sources: ["linkedin"],
     });
     expect(setIntervalSpy).not.toHaveBeenCalledWith(expect.any(Function), 5000);
@@ -954,13 +969,13 @@ describe("OrchestratorPage", () => {
     window.matchMedia = createMatchMedia(
       true,
     ) as unknown as typeof window.matchMedia;
-    mockPipelineSources = ["gradcracker", "ukvisajobs"];
+    mockPipelineSources = ["glassdoor"];
     mockAutomaticRunValues = {
       topN: 12,
       minSuitabilityScore: 55,
       searchTerms: ["backend"],
       runBudget: 150,
-      country: "united states",
+      country: "japan",
       cityLocations: [],
       workplaceTypes: ["remote", "hybrid", "onsite"],
     };
@@ -1265,6 +1280,88 @@ describe("OrchestratorPage", () => {
     pressKeyOn(input, "?", { shiftKey: true });
     await waitFor(() => {
       expect(screen.getByTestId("help-dialog")).toHaveTextContent("closed");
+    });
+  });
+
+  it("sends the active tab's statuses, open-only rule and sort to the feed", () => {
+    window.matchMedia = createMatchMedia(
+      true,
+    ) as unknown as typeof window.matchMedia;
+
+    const renderAt = (entry: string) =>
+      render(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/jobs/:tab" element={<OrchestratorPage />} />
+            <Route path="/jobs/:tab/:jobId" element={<OrchestratorPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+    const { unmount } = renderAt("/jobs/ready");
+    expect(lastFeedFilters).toMatchObject({
+      statuses: ["ready", "processing"],
+      openOnly: true,
+      sort: "score",
+      sortDirection: "desc",
+      page: 1,
+    });
+    unmount();
+
+    renderAt("/jobs/all?sort=title-asc");
+    expect(lastFeedFilters).toMatchObject({
+      statuses: [],
+      openOnly: true,
+      sort: "title",
+      sortDirection: "asc",
+    });
+  });
+
+  it("derives tab badges from server open status counts, not the page", () => {
+    window.matchMedia = createMatchMedia(
+      true,
+    ) as unknown as typeof window.matchMedia;
+
+    render(
+      <MemoryRouter initialEntries={["/jobs/ready"]}>
+        <Routes>
+          <Route path="/jobs/:tab" element={<OrchestratorPage />} />
+          <Route path="/jobs/:tab/:jobId" element={<OrchestratorPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(
+      JSON.parse(screen.getByTestId("tab-counts").textContent ?? "{}"),
+    ).toEqual({ ready: 5, discovered: 8, applied: 2, all: 14 });
+  });
+
+  it("passes experience URL filters into the jobs feed filters", () => {
+    window.matchMedia = createMatchMedia(
+      true,
+    ) as unknown as typeof window.matchMedia;
+
+    const renderAt = (entry: string) =>
+      render(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/jobs/:tab" element={<OrchestratorPage />} />
+            <Route path="/jobs/:tab/:jobId" element={<OrchestratorPage />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+    const { unmount } = renderAt("/jobs/ready");
+    expect(lastFeedFilters?.experiencePriorities).toBeUndefined();
+    expect(lastFeedFilters?.includeUnknownExperience).toBeUndefined();
+    unmount();
+
+    renderAt(
+      "/jobs/ready?experience=5_plus_years,invalid,entry_level&includeUnknownExperience=false",
+    );
+    expect(lastFeedFilters).toMatchObject({
+      experiencePriorities: ["entry_level", "5_plus_years"],
+      includeUnknownExperience: false,
     });
   });
 });

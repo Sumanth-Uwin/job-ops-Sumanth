@@ -20,6 +20,7 @@ export function clearDatabase(): { jobsDeleted: number; runsDeleted: number } {
     sqlite.prepare("DELETE FROM stage_events").run();
     sqlite.prepare("DELETE FROM tasks").run();
     sqlite.prepare("DELETE FROM interviews").run();
+    sqlite.prepare("DELETE FROM search_matches").run();
     const jobsResult = sqlite.prepare("DELETE FROM jobs").run();
     const runsResult = sqlite.prepare("DELETE FROM pipeline_runs").run();
 

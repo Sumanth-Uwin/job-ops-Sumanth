@@ -9,7 +9,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
-import { unauthorized } from "@infra/errors";
+import { forbidden, unauthorized } from "@infra/errors";
 import {
   apiErrorHandler,
   fail,
@@ -18,6 +18,7 @@ import {
 } from "@infra/http";
 import { logger } from "@infra/logger";
 import { sanitizeUnknown } from "@infra/sanitize";
+import { safeEqualStrings } from "@infra/secure-compare";
 import cors from "cors";
 import express from "express";
 import { apiRouter } from "./api/index";
@@ -130,6 +131,94 @@ function buildUmamiProxyHeaders(req: express.Request): Headers {
   return headers;
 }
 
+const DEFAULT_LOCAL_DEV_PORTS = ["3000", "3001", "3005", "4173", "5173"];
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const CHROME_EXTENSION_ORIGIN = /^chrome-extension:\/\/[a-p]{32}$/;
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function firstHeaderValue(value: string | string[] | undefined): string {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return (raw ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+}
+
+function parseConfiguredCorsOrigins(): Set<string> {
+  const configured = new Set<string>();
+  for (const entry of (process.env.CORS_ORIGINS ?? "").split(",")) {
+    const trimmed = entry.trim();
+    if (!trimmed) continue;
+    try {
+      configured.add(new URL(trimmed).origin.toLowerCase());
+    } catch {
+      logger.warn("Ignoring invalid CORS_ORIGINS entry", { entry: trimmed });
+    }
+  }
+  return configured;
+}
+
+/**
+ * CORS / cross-origin allowlist:
+ * - same-origin (Origin host matches Host or X-Forwarded-Host)
+ * - localhost / 127.0.0.1 / [::1] on the server port and common dev ports
+ *   (vite 5173, vite preview 4173, 3000, 3001, 3005)
+ * - chrome-extension:// origins (the JobOps autofill extension)
+ * - exact origins listed in CORS_ORIGINS (comma-separated)
+ */
+export function isAllowedCorsOrigin(
+  origin: string,
+  headers: express.Request["headers"],
+): boolean {
+  const normalized = origin.trim().toLowerCase();
+  if (CHROME_EXTENSION_ORIGIN.test(normalized)) return true;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+
+  const requestHost = firstHeaderValue(headers.host);
+  const forwardedHost = firstHeaderValue(headers["x-forwarded-host"]);
+  if (
+    (requestHost && parsed.host === requestHost) ||
+    (forwardedHost && parsed.host === forwardedHost)
+  ) {
+    return true;
+  }
+
+  if (LOOPBACK_HOSTNAMES.has(parsed.hostname)) {
+    const port = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+    const allowedPorts = new Set(DEFAULT_LOCAL_DEV_PORTS);
+    if (process.env.PORT) allowedPorts.add(String(process.env.PORT).trim());
+    if (allowedPorts.has(port)) return true;
+  }
+
+  return parseConfiguredCorsOrigins().has(parsed.origin);
+}
+
+/**
+ * Reject state-changing requests that carry a disallowed Origin header
+ * (CSRF defense-in-depth; CORS alone only protects reads).
+ */
+export function createCrossOriginWriteGuard() {
+  return (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) => {
+    if (SAFE_METHODS.has(req.method.toUpperCase())) return next();
+    const origin = req.headers.origin;
+    if (!origin || isAllowedCorsOrigin(origin, req.headers)) return next();
+    logger.warn("Blocked cross-origin write request", {
+      method: req.method,
+      path: req.path,
+      origin,
+    });
+    fail(res, forbidden("Cross-origin request blocked"));
+  };
+}
+
 export function createBasicAuthGuard() {
   function getAuthConfig() {
     const user = process.env.BASIC_AUTH_USER || "";
@@ -157,7 +246,10 @@ export function createBasicAuthGuard() {
     if (separatorIndex === -1) return false;
     const user = decoded.slice(0, separatorIndex);
     const pass = decoded.slice(separatorIndex + 1);
-    return user === authUser && pass === authPass;
+    // Evaluate both comparisons to avoid short-circuit timing differences.
+    const userMatches = safeEqualStrings(user, authUser);
+    const passMatches = safeEqualStrings(pass, authPass);
+    return userMatches && passMatches;
   }
 
   function isPublicReadOnlyRoute(method: string, path: string): boolean {
@@ -175,12 +267,25 @@ export function createBasicAuthGuard() {
     return false;
   }
 
+  function isPdfRoute(path: string): boolean {
+    return path === "/pdfs" || path.startsWith("/pdfs/");
+  }
+
   function requiresAuth(method: string, path: string): boolean {
     if (isPublicReadOnlyRoute(method, path)) return false;
     // OPTIONS is always exempt for CORS preflight.
     if (method.toUpperCase() === "OPTIONS") return false;
 
-    // Analytics contains PII (IPs, click tracking) — always require auth.
+    // The webhook trigger authenticates with its own bearer secret
+    // (WEBHOOK_SECRET) and fails closed when it is not configured.
+    if (method.toUpperCase() === "POST" && path === "/api/webhook/trigger") {
+      return false;
+    }
+
+    // Generated PDFs contain resume PII: require auth.
+    if (isPdfRoute(path)) return true;
+
+    // Analytics contains PII (IPs, click tracking): always require auth.
     if (path.startsWith("/api/tracer-links/analytics")) return true;
 
     // Allow public read access to other tracer link routes.
@@ -191,7 +296,7 @@ export function createBasicAuthGuard() {
     // All other /api/* paths require auth regardless of HTTP method.
     if (path.startsWith("/api/")) return true;
 
-    // Non-API routes (SPA, /health, /pdfs, static) remain publicly readable via GET/HEAD.
+    // Non-API routes (SPA, /health, static) remain publicly readable via GET/HEAD.
     return !["GET", "HEAD"].includes(method.toUpperCase());
   }
 
@@ -203,6 +308,14 @@ export function createBasicAuthGuard() {
     const { enabled } = getAuthConfig();
     if (!enabled || !requiresAuth(req.method, req.path)) return next();
     if (isAuthorized(req)) return next();
+    if (isPdfRoute(req.path)) {
+      // PDFs are opened directly by the browser (new tab / link), so let the
+      // browser show its native Basic Auth prompt.
+      res.setHeader(
+        "WWW-Authenticate",
+        'Basic realm="job-ops", charset="UTF-8"',
+      );
+    }
     fail(res, unauthorized("Authentication required"));
   };
 
@@ -216,17 +329,14 @@ export function createBasicAuthGuard() {
 export function createApp() {
   const app = express();
   const authGuard = createBasicAuthGuard();
-  const corsMiddleware = cors({
-    origin: (origin, cb) => {
-      // Allow Chrome extensions and local dev
-      if (!origin || origin.startsWith("chrome-extension://") || origin.startsWith("http://localhost")) {
-        cb(null, true);
-      } else {
-        cb(null, true); // allow all for local tool
-      }
-    },
-    credentials: true,
+  const corsMiddleware = cors((req, cb) => {
+    const origin = req.headers.origin;
+    cb(null, {
+      origin: !origin || isAllowedCorsOrigin(origin, req.headers),
+      credentials: true,
+    });
   });
+  const crossOriginWriteGuard = createCrossOriginWriteGuard();
 
   const handleTracerRedirect = async (
     req: express.Request,
@@ -280,6 +390,13 @@ export function createApp() {
     corsMiddleware(req, res, next);
   });
   app.use(requestContextMiddleware());
+  app.use((req, res, next) => {
+    if (isStatsRoute(req.path)) {
+      next();
+      return;
+    }
+    crossOriginWriteGuard(req, res, next);
+  });
   app.use("/stats", express.raw({ limit: "1mb", type: "*/*" }));
   app.use(express.json({ limit: "5mb" }));
 
@@ -298,7 +415,7 @@ export function createApp() {
     next();
   });
 
-  // Optional Basic Auth for write access (read-only by default)
+  // Optional Basic Auth (API, PDFs and all non-GET requests when enabled)
   app.use(authGuard.middleware);
 
   // API routes
@@ -385,7 +502,8 @@ export function createApp() {
     }
   });
 
-  // Serve static files for generated PDFs
+  // Serve static files for generated PDFs (behind the Basic Auth guard above
+  // when BASIC_AUTH_* is configured).
   const pdfDir = join(getDataDir(), "pdfs");
   if (isDemoMode()) {
     const demoPdfPath = join(pdfDir, "demo.pdf");

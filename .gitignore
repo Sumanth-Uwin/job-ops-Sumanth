@@ -20,8 +20,12 @@ orchestrator/storage/
 # Binaries
 *.exe
 
-# Generated PDFs at repo root
+# Generated PDFs and personal resume bundles at repo root
 *.pdf
+/*.zip
+
+# Local test output dumps
+test_output.txt
 
 # Local Claude / MCP / Playwright config
 .claude/settings.local.json
@@ -40,3 +44,4 @@ scripts/apply/queue.json
 .DS_Store
 Thumbs.db
 .worktrees/
+.gstack/

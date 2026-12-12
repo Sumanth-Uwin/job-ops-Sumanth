@@ -12,17 +12,14 @@ export interface ResumeProjectsSettings {
   aiSelectableProjectIds: string[];
 }
 
-export type RxResumeMode = "v4" | "v5";
-export const PDF_RENDERER_VALUES = ["rxresume", "latex"] as const;
-export type PdfRenderer = (typeof PDF_RENDERER_VALUES)[number];
+export const PDF_RENDERER_VALUES = ["latex"] as const;
+export type PdfRenderer = "latex";
 export const PDF_RENDERER_LABELS: Record<PdfRenderer, string> = {
-  rxresume: "RxResume export",
   latex: "Local LaTeX (Jake template)",
 };
-export const PROFILE_SOURCE_VALUES = ["rxresume", "latex"] as const;
-export type ProfileSource = (typeof PROFILE_SOURCE_VALUES)[number];
+export const PROFILE_SOURCE_VALUES = ["latex"] as const;
+export type ProfileSource = "latex";
 export const PROFILE_SOURCE_LABELS: Record<ProfileSource, string> = {
-  rxresume: "Reactive Resume",
   latex: "LaTeX Upload",
 };
 
@@ -200,9 +197,7 @@ export interface AppSettings {
   jobCompleteWebhookUrl: Resolved<string>;
   resumeProjects: Resolved<ResumeProjectsSettings>;
   pdfRenderer: Resolved<PdfRenderer>;
-  ukvisajobsMaxJobs: Resolved<number>;
   adzunaMaxJobsPerTerm: Resolved<number>;
-  gradcrackerMaxJobsPerTerm: Resolved<number>;
   startupjobsMaxJobsPerTerm: Resolved<number>;
   searchTerms: Resolved<string[]>;
   workplaceTypes: Resolved<Array<"remote" | "hybrid" | "onsite">>;
@@ -230,7 +225,6 @@ export interface AppSettings {
   penalizeMissingSalary: Resolved<boolean>;
   missingSalaryPenalty: Resolved<number>;
   autoSkipScoreThreshold: Resolved<number | null>;
-  rxresumeMode: Resolved<RxResumeMode>;
   profileSource: Resolved<ProfileSource>;
 
   // Model variants (no own default, fallback to model.value):
@@ -239,20 +233,11 @@ export interface AppSettings {
   modelProjectSelection: ModelResolved;
 
   // Simple strings:
-  rxresumeBaseResumeId: string | null;
-  rxresumeBaseResumeIdV4: string | null;
-  rxresumeBaseResumeIdV5: string | null;
-  rxresumeEmail: string | null;
-  rxresumeUrl: string | null;
-  ukvisajobsEmail: string | null;
   adzunaAppId: string | null;
   basicAuthUser: string | null;
 
   // Secret hints:
   llmApiKeyHint: string | null;
-  rxresumeApiKeyHint: string | null;
-  rxresumePasswordHint: string | null;
-  ukvisajobsPasswordHint: string | null;
   adzunaAppKeyHint: string | null;
   basicAuthPasswordHint: string | null;
   webhookSecretHint: string | null;

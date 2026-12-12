@@ -82,20 +82,29 @@ describe("Tailoring Flow Integration", () => {
     },
     sections: {
       skills: {
-        category: "Testing",
-        keywords: ["Python", "REST APIs", "pytest", "CI/CD", "Selenium"],
+        items: [
+          { id: "s1", name: "Testing", description: "", level: 0, keywords: ["Python", "REST APIs", "pytest", "CI/CD", "Selenium"], visible: true },
+        ],
       },
       experience: {
         items: [
           {
+            id: "e1",
             company: "TechCorp",
             position: "QA Engineer",
+            location: "",
+            date: "",
+            visible: true,
             summary:
               "- Automated REST API tests in Python with pytest\n- Maintained and improved CI/CD pipelines\n- 5 years QA experience across multiple projects",
           },
           {
+            id: "e2",
             company: "StartupXYZ",
             position: "Test Automation Lead",
+            location: "",
+            date: "",
+            visible: true,
             summary:
               "- Led test automation team\n- Implemented Selenium-based UI testing frameworks",
           },

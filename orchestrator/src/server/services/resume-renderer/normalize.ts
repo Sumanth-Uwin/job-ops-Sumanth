@@ -1,4 +1,4 @@
-import type { PreparedRxResumePdfPayload } from "@server/services/rxresume";
+import type { PreparedRxResumePdfPayload } from "./types";
 import { normalizeWhitespace } from "@shared/utils/string";
 import type {
   LatexResumeContactItem,

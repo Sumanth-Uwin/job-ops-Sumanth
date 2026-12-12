@@ -1,68 +1,6 @@
 import type { Server } from "node:http";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("@server/services/rxresume", () => ({
-  clearRxResumeResumeCache: vi.fn(),
-  listResumes: vi.fn(),
-  getResume: vi.fn(),
-  validateCredentials: vi.fn(async () => ({
-    ok: true,
-    mode: "v5",
-  })),
-  validateResumeSchema: vi.fn(async (data: unknown) => ({
-    ok: true,
-    mode:
-      data &&
-      typeof data === "object" &&
-      typeof (data as Record<string, unknown>).summary === "object"
-        ? "v5"
-        : "v4",
-    data,
-  })),
-  extractProjectsFromResume: vi.fn((data: unknown) => {
-    const root = (data ?? {}) as Record<string, unknown>;
-    const sections = (root.sections ?? {}) as Record<string, unknown>;
-    const projects = (sections.projects ?? {}) as Record<string, unknown>;
-    const items = Array.isArray(projects.items) ? projects.items : [];
-    return {
-      mode: "v5",
-      catalog: items.map((item) => {
-        const project = item as Record<string, unknown>;
-        return {
-          id: String(project.id ?? ""),
-          name: String(project.name ?? ""),
-          description: String(project.description ?? ""),
-          date: String(project.period ?? ""),
-          isVisibleInBase: !project.hidden,
-        };
-      }),
-    };
-  }),
-  RxResumeAuthConfigError: class RxResumeAuthConfigError extends Error {
-    constructor(message = "Reactive Resume auth config missing") {
-      super(message);
-      this.name = "RxResumeAuthConfigError";
-    }
-  },
-  RxResumeRequestError: class RxResumeRequestError extends Error {
-    status: number | null;
-    constructor(
-      message = "Reactive Resume request failed",
-      status: number | null = null,
-    ) {
-      super(message);
-      this.name = "RxResumeRequestError";
-      this.status = status;
-    }
-  },
-}));
-
-import {
-  extractProjectsFromResume,
-  getResume,
-  validateCredentials,
-} from "@server/services/rxresume";
 import { getDefaultPromptTemplate } from "@shared/prompt-template-definitions.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startServer, stopServer } from "./test-utils";
 
 describe.sequential("Settings API routes", () => {
@@ -73,15 +11,9 @@ describe.sequential("Settings API routes", () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    vi.mocked(validateCredentials).mockResolvedValue({
-      ok: true,
-      mode: "v5",
-    });
     ({ server, baseUrl, closeDb, tempDir } = await startServer({
       env: {
         LLM_API_KEY: "secret-key",
-        RXRESUME_EMAIL: "resume@example.com",
-        RXRESUME_URL: "https://env.rxresume.example.com",
       },
     }));
   });
@@ -96,11 +28,9 @@ describe.sequential("Settings API routes", () => {
     expect(body.ok).toBe(true);
     expect(body.data.model.default).toBe("test-model");
     expect(Array.isArray(body.data.searchTerms.value)).toBe(true);
-    expect(body.data.rxresumeEmail).toBe("resume@example.com");
-    expect(body.data.rxresumeUrl).toBe("https://env.rxresume.example.com");
-    expect(body.data.pdfRenderer.value).toBe("rxresume");
-    expect(body.data.pdfRenderer.default).toBe("rxresume");
-    expect(body.data.llmApiKeyHint).toBe("secr");
+    expect(body.data.pdfRenderer.value).toBe("latex");
+    expect(body.data.pdfRenderer.default).toBe("latex");
+    expect(body.data.llmApiKeyHint).toBe("****");
     expect(body.data.basicAuthActive).toBe(false);
     expect(body.data.ghostwriterSystemPromptTemplate.value).toBe(
       getDefaultPromptTemplate("ghostwriterSystemPromptTemplate"),
@@ -118,7 +48,6 @@ describe.sequential("Settings API routes", () => {
       env: {
         LLM_API_KEY: "secret-key",
         LLM_PROVIDER: "openai-compatible",
-        RXRESUME_EMAIL: "resume@example.com",
       },
     });
 
@@ -141,7 +70,6 @@ describe.sequential("Settings API routes", () => {
         MODEL: undefined,
         LLM_API_KEY: "secret-key",
         LLM_PROVIDER: "openai",
-        RXRESUME_EMAIL: "resume@example.com",
       },
     });
 
@@ -162,7 +90,6 @@ describe.sequential("Settings API routes", () => {
       env: {
         MODEL: undefined,
         LLM_API_KEY: "secret-key",
-        RXRESUME_EMAIL: "resume@example.com",
       },
     });
 
@@ -191,7 +118,6 @@ describe.sequential("Settings API routes", () => {
       env: {
         MODEL: undefined,
         LLM_API_KEY: "secret-key",
-        RXRESUME_EMAIL: "resume@example.com",
       },
     });
 
@@ -230,8 +156,6 @@ describe.sequential("Settings API routes", () => {
       body: JSON.stringify({
         pdfRenderer: "latex",
         searchTerms: ["engineer"],
-        rxresumeEmail: "updated@example.com",
-        rxresumeUrl: "https://resume.example.com",
         llmApiKey: "updated-secret",
         ghostwriterSystemPromptTemplate: "Custom Ghostwriter {{tone}}",
       }),
@@ -242,116 +166,10 @@ describe.sequential("Settings API routes", () => {
     expect(patchBody.data.pdfRenderer.override).toBe("latex");
     expect(patchBody.data.searchTerms.value).toEqual(["engineer"]);
     expect(patchBody.data.searchTerms.override).toEqual(["engineer"]);
-    expect(patchBody.data.rxresumeEmail).toBe("updated@example.com");
-    expect(patchBody.data.rxresumeUrl).toBe("https://resume.example.com");
-    expect(patchBody.data.llmApiKeyHint).toBe("upda");
+    expect(patchBody.data.llmApiKeyHint).toBe("****");
     expect(patchBody.data.ghostwriterSystemPromptTemplate.override).toBe(
       "Custom Ghostwriter {{tone}}",
     );
-  });
-
-  it("blocks saving when the configured Reactive Resume v5 API key is invalid", async () => {
-    vi.mocked(validateCredentials).mockResolvedValue({
-      ok: false,
-      mode: "v5",
-      status: 401,
-      message:
-        "Reactive Resume v5 API key is invalid. Update the API key and try again.",
-    });
-
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        rxresumeMode: "v5",
-        rxresumeApiKey: "invalid-key",
-      }),
-    });
-    const body = await res.json();
-
-    expect(res.status).toBe(401);
-    expect(body.ok).toBe(false);
-    expect(body.error.code).toBe("UNAUTHORIZED");
-    expect(body.error.message).toContain("API key");
-
-    const settingsRes = await fetch(`${baseUrl}/api/settings`);
-    const settingsBody = await settingsRes.json();
-    expect(settingsBody.data.rxresumeApiKeyHint).toBeNull();
-  });
-
-  it("blocks saving when Reactive Resume returns another 4xx validation failure", async () => {
-    vi.mocked(validateCredentials).mockResolvedValue({
-      ok: false,
-      mode: "v5",
-      status: 404,
-      message:
-        "Reactive Resume returned HTTP 404 from https://resume.example.com. Check the configured URL and selected mode.",
-    });
-
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        rxresumeUrl: "https://resume.example.com",
-      }),
-    });
-    const body = await res.json();
-
-    expect(res.status).toBe(404);
-    expect(body.ok).toBe(false);
-    expect(body.error.code).toBe("NOT_FOUND");
-
-    const settingsRes = await fetch(`${baseUrl}/api/settings`);
-    const settingsBody = await settingsRes.json();
-    expect(settingsBody.data.rxresumeUrl).toBe(
-      "https://env.rxresume.example.com",
-    );
-  });
-
-  it("allows saving when Reactive Resume is temporarily unavailable", async () => {
-    vi.mocked(validateCredentials).mockResolvedValue({
-      ok: false,
-      mode: "v5",
-      status: 0,
-      message:
-        "JobOps could not verify Reactive Resume because the instance is unavailable.",
-    });
-
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        rxresumeMode: "v5",
-        rxresumeApiKey: "rr-v5-warning-key",
-      }),
-    });
-    const body = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(body.data.rxresumeApiKeyHint).toBe("rr-v");
-  });
-
-  it("does not run Reactive Resume validation for unrelated settings saves", async () => {
-    vi.mocked(validateCredentials).mockResolvedValue({
-      ok: false,
-      mode: "v5",
-      status: 401,
-      message: "should not run",
-    });
-
-    const res = await fetch(`${baseUrl}/api/settings`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-      }),
-    });
-    const body = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(validateCredentials).not.toHaveBeenCalled();
   });
 
   it("validates basic auth requirements", async () => {
@@ -416,69 +234,111 @@ describe.sequential("Settings API routes", () => {
     expect(getBody.data.missingSalaryPenalty.value).toBe(20);
   });
 
-  it("preserves upstream 404 from Reactive Resume project lookup", async () => {
-    const { RxResumeRequestError } = await import("@server/services/rxresume");
-    vi.mocked(getResume).mockRejectedValue(
-      new RxResumeRequestError(
-        "Reactive Resume API error (404): Resume not found",
-        404,
-      ),
-    );
-
-    const res = await fetch(
-      `${baseUrl}/api/settings/rx-resumes/missing/projects`,
-    );
-    const body = await res.json();
-
-    expect(res.status).toBe(404);
-    expect(body.ok).toBe(false);
-    expect(body.error.code).toBe("NOT_FOUND");
-    expect(body.error.message).toContain("404");
+  it("masks secret hints, revealing at most the last 4 chars of long secrets", async () => {
+    const longKey = await startServer({
+      env: { LLM_API_KEY: "sk-live-abcdefghijklmnop-WXYZ" },
+    });
+    try {
+      const res = await fetch(`${longKey.baseUrl}/api/settings`);
+      const body = await res.json();
+      expect(body.data.llmApiKeyHint).toBe("****WXYZ");
+      expect(JSON.stringify(body)).not.toContain("sk-live");
+    } finally {
+      await stopServer(longKey);
+    }
   });
 
-  it("returns project catalog for v5-shaped Reactive Resume payloads", async () => {
-    vi.mocked(getResume).mockResolvedValue({
-      id: "resume-v5",
-      name: "Resume v5",
-      mode: "v5",
-      data: {
-        sections: {
-          projects: {
-            title: "Projects",
-            columns: 1,
-            hidden: false,
-            items: [
-              {
-                id: "p1",
-                hidden: false,
-                name: "JobOps",
-                period: "2024",
-                website: { url: "https://example.com", label: "Example" },
-                description: "Project description",
-              },
-            ],
-          },
+  describe("POST /api/settings/llm-models key handling", () => {
+    const STORED_KEY = "stored-secret-key-123456";
+    let llm: Awaited<ReturnType<typeof startServer>>;
+    let outbound: { url: string; authorization: string | null }[];
+
+    beforeEach(async () => {
+      llm = await startServer({
+        env: {
+          LLM_PROVIDER: "openai_compatible",
+          LLM_BASE_URL: "https://llm.stored.example",
+          LLM_API_KEY: STORED_KEY,
         },
-        summary: {},
-      },
-    } as any);
+      });
+      outbound = [];
+      const realFetch = global.fetch;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input instanceof Request ? input.url : input);
+          if (url.startsWith(llm.baseUrl)) return realFetch(input, init);
+          const headers = new Headers(init?.headers);
+          outbound.push({ url, authorization: headers.get("authorization") });
+          return new Response(JSON.stringify({ data: [{ id: "m1" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }),
+      );
+    });
 
-    const res = await fetch(
-      `${baseUrl}/api/settings/rx-resumes/resume-v5/projects?mode=v5`,
-    );
-    const body = await res.json();
+    afterEach(async () => {
+      await stopServer(llm);
+    });
 
-    expect(res.status).toBe(200);
-    expect(body.ok).toBe(true);
-    expect(body.data.projects).toEqual([
-      {
-        id: "p1",
-        name: "JobOps",
-        description: "Project description",
-        date: "2024",
-        isVisibleInBase: true,
-      },
-    ]);
-    expect(extractProjectsFromResume).toHaveBeenCalled();
+    const post = (body: Record<string, unknown>) =>
+      fetch(`${llm.baseUrl}/api/settings/llm-models`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    // openai_compatible model discovery makes no network call, but it fails
+    // with "API key is missing" when no key is available — which proves
+    // whether the stored key was handed to the overridden endpoint.
+    it("uses the stored key with the stored base URL", async () => {
+      const res = await post({ provider: "openai_compatible" });
+      expect(res.status).toBe(200);
+
+      const sameBase = await post({
+        provider: "openai_compatible",
+        baseUrl: "https://llm.stored.example/",
+      });
+      expect(sameBase.status).toBe(200);
+    });
+
+    it("does not use the stored key for an overridden base URL", async () => {
+      const res = await post({
+        provider: "openai_compatible",
+        baseUrl: "https://attacker.example",
+      });
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error.message).toMatch(/api key is missing/i);
+    });
+
+    it("never sends the stored key to an overridden ollama base URL", async () => {
+      await post({ provider: "ollama", baseUrl: "https://attacker.example" });
+      expect(outbound.length).toBeGreaterThan(0);
+      for (const call of outbound) {
+        expect(call.url).toContain("attacker.example");
+        expect(call.authorization ?? "").not.toContain(STORED_KEY);
+      }
+    });
+
+    it("accepts a request-supplied key with an overridden base URL", async () => {
+      const res = await post({
+        provider: "openai_compatible",
+        baseUrl: "https://other.example",
+        apiKey: "request-key",
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it("rejects non-http base URLs", async () => {
+      const res = await post({
+        provider: "openai_compatible",
+        baseUrl: "file:///etc/passwd",
+        apiKey: "k",
+      });
+      expect(res.status).toBe(400);
+      expect(outbound).toHaveLength(0);
+    });
   });
 });

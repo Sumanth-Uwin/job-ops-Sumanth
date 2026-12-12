@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { PipelineRun } from "@shared/types";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, lt } from "drizzle-orm";
 import { db, schema } from "../db/index";
 
 const { pipelineRuns } = schema;
@@ -47,6 +47,34 @@ export async function updatePipelineRun(
   }>,
 ): Promise<void> {
   await db.update(pipelineRuns).set(update).where(eq(pipelineRuns.id, id));
+}
+
+export const ORPHANED_RUN_MESSAGE =
+  "Run was interrupted (server stopped before it finished)";
+
+/**
+ * Mark runs left in "running" by a previous process as failed. Only runs
+ * started before `startedBefore` are touched, so a run started by the
+ * current process is never affected. Returns the number of rows updated.
+ */
+export async function reconcileOrphanedRuns(
+  startedBefore: string,
+): Promise<number> {
+  const result = db
+    .update(pipelineRuns)
+    .set({
+      status: "failed",
+      completedAt: new Date().toISOString(),
+      errorMessage: ORPHANED_RUN_MESSAGE,
+    })
+    .where(
+      and(
+        eq(pipelineRuns.status, "running"),
+        lt(pipelineRuns.startedAt, startedBefore),
+      ),
+    )
+    .run();
+  return result.changes;
 }
 
 /**

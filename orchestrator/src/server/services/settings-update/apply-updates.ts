@@ -42,6 +42,6 @@ export async function applySettingsUpdates(
     shouldRefreshBackupScheduler: deferredSideEffects.has(
       "refreshBackupScheduler",
     ),
-    shouldClearRxResumeCaches: deferredSideEffects.has("clearRxResumeCaches"),
+    shouldClearRxResumeCaches: false,
   };
 }

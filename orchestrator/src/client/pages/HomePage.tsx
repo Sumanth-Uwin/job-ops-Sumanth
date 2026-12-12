@@ -7,6 +7,7 @@ import {
   ResponseRateBySourceChart,
 } from "@client/components/charts";
 import { PageHeader, PageMain } from "@client/components/layout";
+import { ScrapeScheduleCard } from "@client/components/ScrapeScheduleCard";
 import type { JobSource, StageEvent } from "@shared/types.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChartColumn } from "lucide-react";
@@ -44,10 +45,7 @@ export const HomePage: React.FC = () => {
   const [duration, setDuration] = useState<DurationValue>(initialDuration);
 
   const overviewQuery = useQuery({
-    queryKey: queryKeys.jobs.list({
-      statuses: ["applied", "in_progress"],
-      view: "list",
-    }),
+    queryKey: queryKeys.jobs.homeOverview(),
     queryFn: async () => {
       const response = await api.getJobs({
         statuses: ["applied", "in_progress"],
@@ -141,6 +139,8 @@ export const HomePage: React.FC = () => {
       />
 
       <PageMain>
+        <ScrapeScheduleCard />
+
         <ApplicationsPerDayChart
           appliedAt={appliedDates}
           isLoading={isLoading}

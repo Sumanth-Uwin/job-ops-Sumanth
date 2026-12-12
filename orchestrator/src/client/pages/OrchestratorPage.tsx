@@ -1,3 +1,4 @@
+import { useSavedSearches } from "@client/components/saved-searches/useSavedSearches";
 import { useKeyboardAvailability } from "@client/hooks/useKeyboardAvailability";
 import { useSettings } from "@client/hooks/useSettings";
 import type React from "react";
@@ -17,18 +18,27 @@ import { OrchestratorFilters } from "./orchestrator/OrchestratorFilters";
 import { OrchestratorHeader } from "./orchestrator/OrchestratorHeader";
 import { OrchestratorSummary } from "./orchestrator/OrchestratorSummary";
 import { RunModeModal } from "./orchestrator/RunModeModal";
-import { useFilteredJobs } from "./orchestrator/useFilteredJobs";
+import {
+  TAB_FEED_STATUSES,
+  useFilteredJobs,
+} from "./orchestrator/useFilteredJobs";
 import { useJobSelectionActions } from "./orchestrator/useJobSelectionActions";
 import { useKeyboardShortcuts } from "./orchestrator/useKeyboardShortcuts";
-import { useOrchestratorData } from "./orchestrator/useOrchestratorData";
-import { useOrchestratorFilters } from "./orchestrator/useOrchestratorFilters";
+import {
+  type FeedFilterParams,
+  useOrchestratorData,
+} from "./orchestrator/useOrchestratorData";
+import {
+  parseExperienceParam,
+  useOrchestratorFilters,
+} from "./orchestrator/useOrchestratorFilters";
 import { usePipelineControls } from "./orchestrator/usePipelineControls";
 import { usePipelineSources } from "./orchestrator/usePipelineSources";
 import { useScrollToJobItem } from "./orchestrator/useScrollToJobItem";
 import {
   getEnabledSources,
-  getJobCounts,
   getSourcesWithJobs,
+  getTabCountsFromStatusCounts,
 } from "./orchestrator/utils";
 
 export const OrchestratorPage: React.FC = () => {
@@ -36,16 +46,31 @@ export const OrchestratorPage: React.FC = () => {
   const navigate = useNavigate();
   const {
     searchParams,
+    searchQuery,
+    setSearchQuery,
     sourceFilter,
     setSourceFilter,
     sponsorFilter,
     setSponsorFilter,
     salaryFilter,
     setSalaryFilter,
+    locationFilter,
+    setLocationFilter,
+    remoteTypeFilter,
+    setRemoteTypeFilter,
+    datePostedFilter,
+    setDatePostedFilter,
+    experienceFilter,
+    setExperienceFilter,
+    includeUnknownExperience,
+    setIncludeUnknownExperience,
+    savedSearchFilter,
+    setSavedSearchFilter,
     sort,
     setSort,
     resetFilters,
   } = useOrchestratorFilters();
+  const savedSearches = useSavedSearches();
 
   const activeTab = useMemo(() => {
     const validTabs: FilterTab[] = ["ready", "discovered", "applied", "all"];
@@ -104,17 +129,102 @@ export const OrchestratorPage: React.FC = () => {
 
   const { settings } = useSettings();
   const demoInfo = useDemoInfo();
+
+  const [feedPage, setFeedPage] = useState(1);
+
+  // Stable string key so unrelated URL changes don't refetch the feed.
+  const experienceKey = experienceFilter.join(",");
+
+  // Reset to page 1 when the tab, sort or any server-side filter changes.
+  // Done during render (not in an effect) so we never fetch the old page
+  // number with the new filters.
+  const feedResetKey = JSON.stringify([
+    activeTab,
+    sort.key,
+    sort.direction,
+    searchQuery,
+    sourceFilter,
+    locationFilter,
+    remoteTypeFilter,
+    datePostedFilter,
+    savedSearchFilter,
+    salaryFilter.mode,
+    salaryFilter.min,
+    salaryFilter.max,
+    experienceKey,
+    includeUnknownExperience,
+  ]);
+  const [lastFeedResetKey, setLastFeedResetKey] = useState(feedResetKey);
+  if (lastFeedResetKey !== feedResetKey) {
+    setLastFeedResetKey(feedResetKey);
+    setFeedPage(1);
+  }
+
+  // Tab statuses, the open-only rule and sort go to the server so paging is
+  // per tab; client-side filtering in useFilteredJobs only refines a page.
+  const feedFilters = useMemo<FeedFilterParams>(
+    () => ({
+      statuses: TAB_FEED_STATUSES[activeTab],
+      openOnly: true,
+      sort: sort.key,
+      sortDirection: sort.direction,
+      search: searchQuery || undefined,
+      sources: sourceFilter !== "all" ? [sourceFilter] : undefined,
+      location: locationFilter || undefined,
+      remoteType: remoteTypeFilter !== "all" ? remoteTypeFilter : undefined,
+      datePosted: datePostedFilter !== "all" ? datePostedFilter : undefined,
+      savedSearchId:
+        savedSearchFilter !== "all" ? savedSearchFilter : undefined,
+      salaryMin: salaryFilter.min ?? undefined,
+      salaryMax: salaryFilter.max ?? undefined,
+      experiencePriorities: experienceKey
+        ? parseExperienceParam(experienceKey)
+        : undefined,
+      includeUnknownExperience: experienceKey
+        ? includeUnknownExperience
+        : undefined,
+      page: feedPage,
+      pageSize: 50,
+    }),
+    [
+      searchQuery,
+      sourceFilter,
+      locationFilter,
+      remoteTypeFilter,
+      datePostedFilter,
+      savedSearchFilter,
+      salaryFilter,
+      experienceKey,
+      includeUnknownExperience,
+      feedPage,
+      activeTab,
+      sort.key,
+      sort.direction,
+    ],
+  );
+
   const {
     jobs,
     selectedJob,
     stats,
+    openStatusCounts,
     isLoading,
     isPipelineRunning,
     setIsPipelineRunning,
     pipelineTerminalEvent,
     setIsRefreshPaused,
     loadJobs,
-  } = useOrchestratorData(selectedJobId);
+    filteredTotal,
+    currentPage,
+    totalPages,
+  } = useOrchestratorData(selectedJobId, feedFilters);
+  // Clamp when the active tab shrinks below the current page (e.g. after
+  // moving or skipping the last jobs on the final page).
+  useEffect(() => {
+    if (isLoading) return;
+    if (feedPage > totalPages) setFeedPage(totalPages);
+  }, [feedPage, isLoading, totalPages]);
+
   const enabledSources = useMemo(
     () => getEnabledSources(settings ?? null),
     [settings],
@@ -178,7 +288,10 @@ export const OrchestratorPage: React.FC = () => {
     return tabDef.statuses.includes(selectedJob.status) ? selectedJob : null;
   }, [selectedJob, activeTab]);
 
-  const counts = useMemo(() => getJobCounts(jobs), [jobs]);
+  const counts = useMemo(
+    () => getTabCountsFromStatusCounts(openStatusCounts),
+    [openStatusCounts],
+  );
   const sourcesWithJobs = useMemo(() => getSourcesWithJobs(jobs), [jobs]);
   const {
     selectedJobIds,
@@ -387,17 +500,35 @@ export const OrchestratorPage: React.FC = () => {
             onOpenCommandBar={() => setIsCommandBarOpen(true)}
             isFiltersOpen={isFiltersOpen}
             onFiltersOpenChange={setIsFiltersOpen}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
             sourceFilter={sourceFilter}
             onSourceFilterChange={setSourceFilter}
             sponsorFilter={sponsorFilter}
             onSponsorFilterChange={setSponsorFilter}
             salaryFilter={salaryFilter}
             onSalaryFilterChange={setSalaryFilter}
+            locationFilter={locationFilter}
+            onLocationFilterChange={setLocationFilter}
+            remoteTypeFilter={remoteTypeFilter}
+            onRemoteTypeFilterChange={setRemoteTypeFilter}
+            datePostedFilter={datePostedFilter}
+            onDatePostedFilterChange={setDatePostedFilter}
+            experienceFilter={experienceFilter}
+            onExperienceFilterChange={setExperienceFilter}
+            includeUnknownExperience={includeUnknownExperience}
+            onIncludeUnknownExperienceChange={setIncludeUnknownExperience}
+            savedSearchFilter={savedSearchFilter}
+            onSavedSearchFilterChange={setSavedSearchFilter}
+            savedSearchOptions={(savedSearches.data ?? []).map((search) => ({
+              id: search.id,
+              name: search.name,
+            }))}
             sourcesWithJobs={sourcesWithJobs}
             sort={sort}
             onSortChange={setSort}
             onResetFilters={resetFilters}
-            filteredCount={activeJobs.length}
+            filteredCount={filteredTotal || activeJobs.length}
           />
 
           {/* List/Detail grid - directly under tabs, no extra section */}
@@ -429,6 +560,30 @@ export const OrchestratorPage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-2 py-4">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage <= 1}
+                onClick={() => setFeedPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <span className="text-sm text-muted-foreground tabular-nums">
+                Page {currentPage} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={currentPage >= totalPages}
+                onClick={() => setFeedPage((p) => p + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          )}
         </section>
       </main>
 

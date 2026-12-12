@@ -86,13 +86,13 @@ describe("settingsRegistry helpers", () => {
 
   describe("number parsing and clamping", () => {
     it("returns null for empty/invalid values", () => {
-      expect(settingsRegistry.ukvisajobsMaxJobs.parse("")).toBeNull();
-      expect(settingsRegistry.ukvisajobsMaxJobs.parse("abc")).toBeNull();
-      expect(settingsRegistry.ukvisajobsMaxJobs.parse(undefined)).toBeNull();
+      expect(settingsRegistry.adzunaMaxJobsPerTerm.parse("")).toBeNull();
+      expect(settingsRegistry.adzunaMaxJobsPerTerm.parse("abc")).toBeNull();
+      expect(settingsRegistry.adzunaMaxJobsPerTerm.parse(undefined)).toBeNull();
     });
 
     it("parses valid numbers", () => {
-      expect(settingsRegistry.ukvisajobsMaxJobs.parse("42")).toBe(42);
+      expect(settingsRegistry.adzunaMaxJobsPerTerm.parse("42")).toBe(42);
     });
 
     it("clamps backupHour to 0-23", () => {
@@ -196,24 +196,6 @@ describe("settingsRegistry helpers", () => {
     });
   });
 
-  describe("RxResume settings", () => {
-    it("parses rxresumeMode enum values and rejects invalid values", () => {
-      expect(settingsRegistry.rxresumeMode.parse("v4")).toBe("v4");
-      expect(settingsRegistry.rxresumeMode.parse("v5")).toBe("v5");
-      expect(settingsRegistry.rxresumeMode.parse("")).toBeNull();
-      expect(settingsRegistry.rxresumeMode.parse("latest")).toBeNull();
-      expect(settingsRegistry.rxresumeMode.serialize("v5")).toBe("v5");
-      expect(settingsRegistry.rxresumeMode.serialize(null)).toBeNull();
-    });
-
-    it("has env-backed v5 api key secret setting", () => {
-      expect(settingsRegistry.rxresumeApiKey.envKey).toBe("RXRESUME_API_KEY");
-    });
-
-    it("has env-backed rxresumeUrl string setting", () => {
-      expect(settingsRegistry.rxresumeUrl.envKey).toBe("RXRESUME_URL");
-    });
-  });
 
   describe("writing-style language settings", () => {
     it("defaults to manual english", () => {

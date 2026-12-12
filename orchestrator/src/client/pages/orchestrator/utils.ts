@@ -1,4 +1,9 @@
-import type { AppSettings, JobListItem, JobSource } from "@shared/types";
+import type {
+  AppSettings,
+  JobListItem,
+  JobSource,
+  JobStatus,
+} from "@shared/types";
 import type { FilterTab, JobSort } from "./constants";
 import {
   DEFAULT_PIPELINE_SOURCES,
@@ -169,6 +174,19 @@ export const getJobCounts = (
   return byTab;
 };
 
+/**
+ * Tab badge counts from server-side per-status counts of open jobs, so badges
+ * reflect every matching job rather than only the current page.
+ */
+export const getTabCountsFromStatusCounts = (
+  counts: Record<JobStatus, number>,
+): Record<FilterTab, number> => ({
+  ready: counts.ready + counts.processing,
+  discovered: counts.discovered + counts.processing,
+  applied: counts.applied,
+  all: Object.values(counts).reduce((sum, count) => sum + count, 0),
+});
+
 export const getSourcesWithJobs = (jobs: JobListItem[]): JobSource[] => {
   const seen = new Set<JobSource>();
   for (const job of jobs) {
@@ -183,39 +201,21 @@ export const getEnabledSources = (
   if (!settings) return [...orderedSources];
 
   const enabled: JobSource[] = [];
-  const hasUkVisaJobsAuth = Boolean(
-    settings.ukvisajobsEmail?.trim() && settings.ukvisajobsPasswordHint,
-  );
   const hasAdzunaAuth = Boolean(
     settings.adzunaAppId?.trim() && settings.adzunaAppKeyHint,
   );
 
   for (const source of orderedSources) {
-    if (source === "gradcracker") {
-      enabled.push(source);
-      continue;
-    }
-    if (source === "ukvisajobs") {
-      if (hasUkVisaJobsAuth) enabled.push(source);
-      continue;
-    }
     if (source === "adzuna") {
       if (hasAdzunaAuth) enabled.push(source);
       continue;
     }
-    if (source === "hiringcafe") {
-      enabled.push(source);
-      continue;
-    }
-    if (source === "startupjobs") {
-      enabled.push(source);
-      continue;
-    }
-    if (source === "workingnomads") {
-      enabled.push(source);
-      continue;
-    }
     if (
+      source === "hiringcafe" ||
+      source === "startupjobs" ||
+      source === "workingnomads" ||
+      source === "workday" ||
+      source === "icims" ||
       source === "indeed" ||
       source === "linkedin" ||
       source === "glassdoor"

@@ -84,8 +84,12 @@ export function useRescoreJobMutation() {
 export function useGenerateJobPdfMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.generateJobPdf(id),
-    onSuccess: async (_data, id) => {
+    mutationFn: (args: string | { id: string; force?: boolean }) => {
+      if (typeof args === "string") return api.generateJobPdf(args);
+      return api.generateJobPdf(args.id, { force: args.force });
+    },
+    onSuccess: async (_data, args) => {
+      const id = typeof args === "string" ? args : args.id;
       await invalidateJobData(queryClient, id);
     },
   });

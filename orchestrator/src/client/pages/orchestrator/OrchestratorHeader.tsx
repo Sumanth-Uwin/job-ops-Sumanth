@@ -3,6 +3,7 @@ import type { JobSource } from "@shared/types.js";
 import { Loader2, Play, Square } from "lucide-react";
 import type React from "react";
 import { Button } from "@/components/ui/button";
+import { ScoreAllControl } from "./ScoreAllControl";
 
 interface OrchestratorHeaderProps {
   navOpen: boolean;
@@ -23,7 +24,7 @@ export const OrchestratorHeader: React.FC<OrchestratorHeaderProps> = ({
   onOpenAutomaticRun,
   onCancelPipeline,
 }) => {
-  const actions = isPipelineRunning ? (
+  const runControl = isPipelineRunning ? (
     <Button
       size="sm"
       onClick={onCancelPipeline}
@@ -45,6 +46,13 @@ export const OrchestratorHeader: React.FC<OrchestratorHeaderProps> = ({
       <Play className="h-4 w-4" />
       <span className="hidden sm:inline">Run pipeline</span>
     </Button>
+  );
+
+  const actions = (
+    <div className="flex items-center gap-2">
+      <ScoreAllControl isPipelineRunning={isPipelineRunning} />
+      {runControl}
+    </div>
   );
 
   return (

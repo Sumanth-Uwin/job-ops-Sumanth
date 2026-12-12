@@ -1,56 +1,96 @@
-import type { ExperiencePriority, Job } from "@shared/types";
+import {
+  EXPERIENCE_PRIORITY_UNKNOWN,
+  type ExperiencePriority,
+  type Job,
+  type StoredExperiencePriority,
+} from "@shared/types";
 
+/**
+ * Phrases that mark a role as entry level. "graduate" only counts when it
+ * describes the hire (graduate program, new/recent graduates), never a degree
+ * requirement such as "graduate degree" or "graduate studies".
+ */
 const ENTRY_LEVEL_PATTERNS = [
   /\bentry[\s-]?level\b/i,
-  /\bgraduate\b/i,
-  /\bnew grad\b/i,
+  /\bnew[\s-]?grad(?:uate)?s?\b/i,
+  /\brecent\s+grad(?:uate)?s?\b/i,
+  /\bgraduate\s+(?:program(?:me)?|scheme|role|position|opportunit(?:y|ies)|intake|hire|trainee|engineer|developer|analyst|consultant)s?\b/i,
+  /\b(?:early[\s-]career|campus\s+hire)\b/i,
   /\bfresher\b/i,
   /\bjunior\b/i,
-  /\b0[-–]1\s+years?\b/i,
-  /\b0\s+to\s+1\s+years?\b/i,
-  /\bno experience\b/i,
+  /\bjr\.?\s+(?:software|developer|engineer|analyst|data)\b/i,
+  /\bintern(?:ship)?s?\b/i,
+  /\bco-?op\b/i,
+  /\b0\s*(?:[-–]|to)\s*1\s+years?\b/i,
+  /\bno\s+(?:prior\s+)?experience\b/i,
 ];
 
-const YEARS_PATTERNS: Array<{
-  priority: ExperiencePriority;
-  patterns: RegExp[];
-}> = [
-  {
-    priority: "8_plus_years",
-    patterns: [/\b8\+?\s*years?\b/i, /\b8\s+or more years?\b/i],
-  },
-  {
-    priority: "5_plus_years",
-    patterns: [
-      /\b[567]\+?\s*years?\b/i,
-      /\b5\s+or more years?\b/i,
-      /\b6\s+or more years?\b/i,
-      /\b7\s+or more years?\b/i,
-    ],
-  },
-  {
-    priority: "4_5_years",
-    patterns: [/\b4[-–]5\s+years?\b/i, /\b4\s+to\s+5\s+years?\b/i],
-  },
-  {
-    priority: "3_plus_years",
-    patterns: [
-      /\b3\+?\s*years?\b/i,
-      /\b3\s+or more years?\b/i,
-      /\b2[-–]3\s+years?\b/i,
-      /\b2\s+to\s+3\s+years?\b/i,
-    ],
-  },
-  {
-    priority: "1_2_years",
-    patterns: [
-      /\b1[-–]2\s+years?\b/i,
-      /\b1\s+to\s+2\s+years?\b/i,
-      /\b1\+?\s*years?\b/i,
-      /\b2\+?\s*years?\b/i,
-    ],
-  },
-];
+// "3+ years", "3 years", "2-4 years", "3 to 5 yrs", "5 or more years".
+const YEARS_REQUIREMENT_PATTERN =
+  /\b(\d{1,2})\s*(?:\+|plus)?\s*(?:(?:[-–]|to)\s*\d{1,2}\s*\+?\s*)?(?:or\s+more\s+)?(?:years?|yrs?)\b(?!\s+(?:ago|old)\b)/gi;
+
+const MAX_PLAUSIBLE_YEARS = 20;
+
+function hasEntryLevelPhrase(text: string): boolean {
+  return ENTRY_LEVEL_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** Smallest years-of-experience figure in the text, or null if none. */
+function minimumYearsRequired(text: string): number | null {
+  let minimum: number | null = null;
+  for (const match of text.matchAll(YEARS_REQUIREMENT_PATTERN)) {
+    const years = Number.parseInt(match[1] ?? "", 10);
+    if (!Number.isFinite(years) || years > MAX_PLAUSIBLE_YEARS) continue;
+    if (minimum === null || years < minimum) minimum = years;
+  }
+  return minimum;
+}
+
+function priorityForYears(years: number): ExperiencePriority {
+  if (years <= 0) return "entry_level";
+  if (years <= 2) return "1_2_years";
+  if (years === 3) return "3_plus_years";
+  if (years === 4) return "4_5_years";
+  if (years <= 7) return "5_plus_years";
+  return "8_plus_years";
+}
+
+export interface ExperienceDetectionInput {
+  title?: string | null;
+  jobDescription?: string | null;
+  jobLevel?: string | null;
+}
+
+/**
+ * Detects the experience category from raw job text.
+ *
+ * Order: an entry-level title or job level wins; otherwise the MINIMUM years
+ * requirement anywhere in the text decides; otherwise an entry-level phrase in
+ * the description. Returns null when nothing is detected.
+ */
+export function detectExperiencePriorityFromText(
+  input: ExperienceDetectionInput,
+): ExperiencePriority | null {
+  const headline = [input.title, input.jobLevel].filter(Boolean).join(" ");
+  const haystack = [input.title, input.jobDescription, input.jobLevel]
+    .filter(Boolean)
+    .join(" ");
+  if (!haystack.trim()) return null;
+
+  if (headline && hasEntryLevelPhrase(headline)) return "entry_level";
+
+  const years = minimumYearsRequired(haystack);
+  if (years !== null) return priorityForYears(years);
+
+  return hasEntryLevelPhrase(haystack) ? "entry_level" : null;
+}
+
+/** Value persisted in jobs.experience_priority: a category or "unknown". */
+export function computeStoredExperiencePriority(
+  input: ExperienceDetectionInput,
+): StoredExperiencePriority {
+  return detectExperiencePriorityFromText(input) ?? EXPERIENCE_PRIORITY_UNKNOWN;
+}
 
 function toLabel(priority: ExperiencePriority): string {
   switch (priority) {
@@ -69,24 +109,10 @@ function toLabel(priority: ExperiencePriority): string {
   }
 }
 
-export function detectJobExperiencePriority(job: Job): ExperiencePriority | null {
-  const haystack = [job.title, job.jobDescription, job.jobLevel]
-    .filter(Boolean)
-    .join(" ");
-
-  if (!haystack.trim()) return null;
-
-  if (ENTRY_LEVEL_PATTERNS.some((pattern) => pattern.test(haystack))) {
-    return "entry_level";
-  }
-
-  for (const group of YEARS_PATTERNS) {
-    if (group.patterns.some((pattern) => pattern.test(haystack))) {
-      return group.priority;
-    }
-  }
-
-  return null;
+export function detectJobExperiencePriority(
+  job: Job,
+): ExperiencePriority | null {
+  return detectExperiencePriorityFromText(job);
 }
 
 export function applyExperiencePriorityAdjustment(args: {

@@ -26,21 +26,15 @@
       "project": ["src/**/*.ts"],
       "ignore": ["src/**/*.test.ts"]
     },
-    "extractors/adzuna": {
-      "entry": ["src/main.ts"],
-      "project": ["src/**/*.ts"]
-    },
-    "extractors/gradcracker": {
-      "entry": ["src/main.ts"],
-      "project": ["src/**/*.ts"]
-    },
-    "extractors/hiringcafe": {
-      "entry": ["src/main.ts"],
-      "project": ["src/**/*.ts"]
-    },
-    "extractors/ukvisajobs": {
-      "entry": ["src/main.ts"],
-      "project": ["src/**/*.ts"]
+    "extractors/*": {
+      "entry": [
+        "manifest.ts",
+        "src/manifest.ts",
+        "src/main.ts",
+        "tests/**/*.test.ts"
+      ],
+      "project": ["manifest.ts", "src/**/*.ts"],
+      "ignoreDependencies": ["vitest"]
     }
   }
 }

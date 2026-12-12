@@ -1,6 +1,14 @@
+import type { JobFeedQueryOptions } from "@client/api";
 import * as api from "@client/api";
 import { subscribeToEventSource } from "@client/lib/sse";
-import type { Job, JobListItem, JobStatus } from "@shared/types";
+import type {
+  ExperiencePriority,
+  Job,
+  JobFeedSortDirection,
+  JobFeedSortKey,
+  JobListItem,
+  JobStatus,
+} from "@shared/types";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -80,11 +88,37 @@ const buildTerminalSignature = ({
   return `${status}:run:${runId ?? "unknown"}`;
 };
 
-export const useOrchestratorData = (selectedJobId: string | null) => {
+export interface FeedFilterParams {
+  /** Statuses for the active tab; empty/omitted means all statuses. */
+  statuses?: JobStatus[];
+  /** Exclude closed jobs (closedAt set), as every feed tab does. */
+  openOnly?: boolean;
+  sort?: JobFeedSortKey;
+  sortDirection?: JobFeedSortDirection;
+  experiencePriorities?: ExperiencePriority[];
+  includeUnknownExperience?: boolean;
+  search?: string;
+  sources?: string[];
+  location?: string;
+  remoteType?: "remote" | "hybrid" | "onsite";
+  datePosted?: "24h" | "3d" | "7d" | "30d";
+  savedSearchId?: string;
+  salaryMin?: number;
+  salaryMax?: number;
+  page?: number;
+  pageSize?: number;
+}
+
+export const useOrchestratorData = (
+  selectedJobId: string | null,
+  feedFilters?: FeedFilterParams,
+) => {
   const queryClient = useQueryClient();
   const [jobListItems, setJobListItems] = useState<JobListItem[]>([]);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [stats, setStats] = useState<Record<JobStatus, number>>(initialStats);
+  const [openStatusCounts, setOpenStatusCounts] =
+    useState<Record<JobStatus, number>>(initialStats);
   const [isLoading, setIsLoading] = useState(true);
   const [isPipelineRunning, setIsPipelineRunning] = useState(false);
   const [isPipelineSseConnected, setIsPipelineSseConnected] = useState(false);
@@ -192,17 +226,50 @@ export const useOrchestratorData = (selectedJobId: string | null) => {
     [queryClient, selectedJobId],
   );
 
+  const [filteredTotal, setFilteredTotal] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+
   const loadJobs = useCallback(async () => {
     const seq = ++requestSeqRef.current;
     pendingLoadCountRef.current += 1;
     try {
       setIsLoading(true);
-      const data = await api.getJobs({ view: "list" });
-      queryClient.setQueryData(queryKeys.jobs.list({ view: "list" }), data);
+      const queryOptions: JobFeedQueryOptions = {
+        view: "list",
+        statuses: feedFilters?.statuses?.length
+          ? feedFilters.statuses
+          : undefined,
+        openOnly: feedFilters?.openOnly,
+        sort: feedFilters?.sort,
+        sortDirection: feedFilters?.sortDirection,
+        experiencePriorities: feedFilters?.experiencePriorities?.length
+          ? feedFilters.experiencePriorities
+          : undefined,
+        includeUnknownExperience: feedFilters?.experiencePriorities?.length
+          ? feedFilters.includeUnknownExperience
+          : undefined,
+        page: feedFilters?.page ?? 1,
+        pageSize: feedFilters?.pageSize ?? 50,
+        search: feedFilters?.search || undefined,
+        sources: feedFilters?.sources?.length ? feedFilters.sources : undefined,
+        location: feedFilters?.location || undefined,
+        remoteType: feedFilters?.remoteType,
+        salaryMin: feedFilters?.salaryMin,
+        salaryMax: feedFilters?.salaryMax,
+        datePosted: feedFilters?.datePosted,
+        savedSearchId: feedFilters?.savedSearchId,
+      };
+      // Not cached under queryKeys.jobs.list: this is one filtered page.
+      const data = await api.getJobs(queryOptions);
       if (seq >= latestAppliedSeqRef.current) {
         latestAppliedSeqRef.current = seq;
-        setJobListItems(data.jobs);
+        setJobListItems(data.jobs as JobListItem[]);
         setStats(data.byStatus);
+        setOpenStatusCounts(data.openByStatus ?? data.byStatus);
+        setFilteredTotal(data.filtered);
+        setCurrentPage(data.page);
+        setTotalPages(Math.max(1, Math.ceil(data.filtered / data.pageSize)));
         lastRevisionRef.current = data.revision;
       }
     } catch (error) {
@@ -218,7 +285,7 @@ export const useOrchestratorData = (selectedJobId: string | null) => {
         setIsLoading(false);
       }
     }
-  }, [queryClient]);
+  }, [feedFilters]);
 
   const checkPipelineStatus = useCallback(async () => {
     try {
@@ -442,6 +509,7 @@ export const useOrchestratorData = (selectedJobId: string | null) => {
     jobs: jobListItems,
     selectedJob,
     stats,
+    openStatusCounts,
     isLoading,
     isPipelineRunning,
     setIsPipelineRunning,
@@ -451,5 +519,8 @@ export const useOrchestratorData = (selectedJobId: string | null) => {
     loadJobs,
     checkForJobChanges,
     checkPipelineStatus,
+    filteredTotal,
+    currentPage,
+    totalPages,
   };
 };

@@ -17,11 +17,13 @@ import {
   POST_APPLICATION_PROVIDERS,
   POST_APPLICATION_RELEVANCE_DECISIONS,
   POST_APPLICATION_SYNC_RUN_STATUSES,
+  STORED_EXPERIENCE_PRIORITY_VALUES,
 } from "@shared/types";
 import { sql } from "drizzle-orm";
 import {
   index,
   integer,
+  primaryKey,
   real,
   sqliteTable,
   text,
@@ -32,7 +34,7 @@ export const jobs = sqliteTable("jobs", {
   id: text("id").primaryKey(),
 
   // From crawler
-  source: text("source").notNull().default("gradcracker"),
+  source: text("source").notNull().default("manual"),
   sourceJobId: text("source_job_id"),
   jobUrlDirect: text("job_url_direct"),
   datePosted: text("date_posted"),
@@ -75,6 +77,12 @@ export const jobs = sqliteTable("jobs", {
   vacancyCount: integer("vacancy_count"),
   workFromHomeType: text("work_from_home_type"),
 
+  // Detected experience category. NULL = not computed yet; "unknown" =
+  // computed, nothing detected; otherwise an ExperiencePriority value.
+  experiencePriority: text("experience_priority", {
+    enum: STORED_EXPERIENCE_PRIORITY_VALUES,
+  }),
+
   // Orchestrator enrichments
   status: text("status", {
     enum: [
@@ -97,6 +105,9 @@ export const jobs = sqliteTable("jobs", {
   tailoredHeadline: text("tailored_headline"),
   tailoredSkills: text("tailored_skills"),
   tailoredExperience: text("tailored_experience"),
+  tailoredProjects: text("tailored_projects"),
+  tailoredEducation: text("tailored_education"),
+  tailoredCertifications: text("tailored_certifications"),
   selectedProjectIds: text("selected_project_ids"),
   pdfPath: text("pdf_path"),
   coverLetterPath: text("cover_letter_path"),
@@ -287,6 +298,94 @@ export const latexResumes = sqliteTable(
   },
   (table) => ({
     createdAtIndex: index("idx_latex_resumes_created_at").on(table.createdAt),
+  }),
+);
+
+export const watchlistEntries = sqliteTable(
+  "watchlist_entries",
+  {
+    id: text("id").primaryKey(),
+    atsType: text("ats_type", {
+      enum: [
+        "workday",
+        "icims",
+        "greenhouse",
+        "lever",
+        "ashby",
+        "phenom",
+        "successfactors",
+        "custom",
+        "unknown",
+      ],
+    }).notNull(),
+    companyName: text("company_name").notNull(),
+    careerUrl: text("career_url").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    lastScrapedAt: text("last_scraped_at"),
+    lastJobCount: integer("last_job_count").notNull().default(0),
+    lastError: text("last_error"),
+    // ISO timestamp of the next due scrape. Null means due immediately.
+    nextScrapeAt: text("next_scrape_at"),
+    // Minutes between scrapes. 60 marks a priority entry, 720 the default.
+    intervalMinutes: integer("interval_minutes").notNull().default(720),
+    // SHA-256 of the last markdown read for a custom careers page. Null until read.
+    contentHash: text("content_hash"),
+    createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+    updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    atsTypeIndex: index("idx_watchlist_entries_ats_type").on(table.atsType),
+  }),
+);
+
+// Saved searches: location and category filters. Only enabled searches are
+// used by the matcher and by the scoring filter.
+export const savedSearches = sqliteTable("saved_searches", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  provinces: text("provinces", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  cities: text("cities", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  remoteOk: integer("remote_ok", { mode: "boolean" }).notNull().default(false),
+  categories: text("categories", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  keywords: text("keywords", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  excludeWords: text("exclude_words", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  createdAt: text("created_at").notNull().default(sql`(datetime('now'))`),
+  updatedAt: text("updated_at").notNull().default(sql`(datetime('now'))`),
+});
+
+// One row per (job, saved search) match, written when a job is imported.
+export const searchMatches = sqliteTable(
+  "search_matches",
+  {
+    jobId: text("job_id")
+      .notNull()
+      .references(() => jobs.id, { onDelete: "cascade" }),
+    savedSearchId: text("saved_search_id")
+      .notNull()
+      .references(() => savedSearches.id, { onDelete: "cascade" }),
+    matchedAt: text("matched_at").notNull().default(sql`(datetime('now'))`),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.jobId, table.savedSearchId] }),
+    savedSearchIndex: index("idx_search_matches_saved_search").on(
+      table.savedSearchId,
+    ),
   }),
 );
 

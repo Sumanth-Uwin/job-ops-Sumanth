@@ -4,16 +4,13 @@ import {
   getDefaultModelForProvider,
   settingsRegistry,
 } from "@shared/settings-registry";
-import type { AppSettings } from "@shared/types";
+import type { AppSettings, ResumeProfile } from "@shared/types";
 import { getEnvSettingsData } from "./envSettings";
 import { getProfile } from "./profile";
-import { resolveResumeProjectsSettings } from "./resumeProjects";
 import {
-  extractProjectsFromResume,
-  getResume,
-  RxResumeAuthConfigError,
-} from "./rxresume";
-import { resolveRxResumeBaseResumeIdForMode } from "./rxresume/baseResumeId";
+  extractProjectsFromProfile,
+  resolveResumeProjectsSettings,
+} from "./resumeProjects";
 
 function resolveDefaultLlmBaseUrl(provider: string): string {
   const normalized = provider.trim().toLowerCase().replace(/-/g, "_");
@@ -84,43 +81,11 @@ export async function getEffectiveSettings(): Promise<AppSettings> {
       getDefaultModelForProvider(effectiveLlmProvider, process.env.MODEL),
     ) ?? getDefaultModelForProvider(effectiveLlmProvider);
 
-  const rxresumeBaseResumeId = resolveRxResumeBaseResumeIdForMode({
-    rxresumeMode: overrides.rxresumeMode ?? process.env.RXRESUME_MODE ?? null,
-    rxresumeBaseResumeId: overrides.rxresumeBaseResumeId ?? null,
-    rxresumeBaseResumeIdV4: overrides.rxresumeBaseResumeIdV4 ?? null,
-    rxresumeBaseResumeIdV5: overrides.rxresumeBaseResumeIdV5 ?? null,
-  });
-  let profile: Record<string, unknown> = {};
-
-  if (rxresumeBaseResumeId) {
-    try {
-      const resume = await getResume(rxresumeBaseResumeId);
-      if (resume.data && typeof resume.data === "object") {
-        profile = resume.data as Record<string, unknown>;
-      }
-    } catch (error) {
-      if (error instanceof RxResumeAuthConfigError) {
-        logger.warn(
-          "Reactive Resume credentials missing during settings load",
-          {
-            resumeId: rxresumeBaseResumeId,
-            error,
-          },
-        );
-      } else {
-        logger.warn("Failed to load Reactive Resume base resume for settings", {
-          resumeId: rxresumeBaseResumeId,
-          error,
-        });
-      }
-    }
-  }
-
-  if (Object.keys(profile).length === 0) {
-    profile = await getProfile().catch((error) => {
-      logger.warn("Failed to load base resume profile for settings", { error });
-      return {};
-    });
+  let profile: ResumeProfile | null = null;
+  try {
+    profile = await getProfile();
+  } catch (error) {
+    logger.warn("Failed to load base resume profile for settings", { error });
   }
 
   const envSettings = await getEnvSettingsData(overrides);
@@ -161,16 +126,13 @@ export async function getEffectiveSettings(): Promise<AppSettings> {
 
       if (key === "resumeProjects") {
         let catalog: AppSettings["profileProjects"] = [];
-        if (Object.keys(profile).length > 0) {
+        if (profile !== null) {
           try {
-            catalog = extractProjectsFromResume(profile).catalog;
+            catalog = extractProjectsFromProfile(profile).catalog;
           } catch (error) {
-            logger.warn(
-              "Failed to extract projects from Reactive Resume data",
-              {
-                error,
-              },
-            );
+            logger.warn("Failed to extract projects from profile data", {
+              error,
+            });
           }
         }
         const resolved = resolveResumeProjectsSettings({
@@ -214,8 +176,6 @@ export async function getEffectiveSettings(): Promise<AppSettings> {
     }
   }
 
-  // Always expose the effective base resume id for the active RxResume mode.
-  result.rxresumeBaseResumeId = rxresumeBaseResumeId;
 
   return result as AppSettings;
 }

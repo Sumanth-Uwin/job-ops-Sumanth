@@ -5,14 +5,6 @@ import {
 } from "@shared/extractors";
 import type { JobSource, JobStatus } from "@shared/types";
 
-export const DEFAULT_PIPELINE_SOURCES: JobSource[] = [
-  "gradcracker",
-  "indeed",
-  "linkedin",
-  "ukvisajobs",
-];
-export const PIPELINE_SOURCES_STORAGE_KEY = "jobops.pipeline.sources";
-
 export const orderedSources: JobSource[] = [
   ...PIPELINE_EXTRACTOR_SOURCE_IDS,
 ].sort(
@@ -20,6 +12,10 @@ export const orderedSources: JobSource[] = [
     EXTRACTOR_SOURCE_METADATA[left].order -
     EXTRACTOR_SOURCE_METADATA[right].order,
 );
+
+export const DEFAULT_PIPELINE_SOURCES: JobSource[] = [...orderedSources];
+export const PIPELINE_SOURCES_STORAGE_KEY = "jobops.pipeline.sources";
+
 export const orderedFilterSources: JobSource[] = [...EXTRACTOR_SOURCE_IDS].sort(
   (left, right) =>
     EXTRACTOR_SOURCE_METADATA[left].order -

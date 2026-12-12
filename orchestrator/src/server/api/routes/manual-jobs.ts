@@ -8,6 +8,11 @@ import {
 } from "@infra/errors";
 import { fail, ok } from "@infra/http";
 import { logger } from "@infra/logger";
+import {
+  ResponseTooLargeError,
+  safeFetchText,
+  UnsafeUrlError,
+} from "@infra/url-safety";
 import { processJob } from "@server/pipeline/index";
 import * as jobsRepo from "@server/repositories/jobs";
 import { resolveJobScoringEnhancements } from "@server/services/job-scoring";
@@ -19,6 +24,9 @@ import { JSDOM } from "jsdom";
 import { z } from "zod";
 
 export const manualJobsRouter = Router();
+
+const MANUAL_FETCH_MAX_REDIRECTS = 5;
+const MANUAL_FETCH_MAX_BYTES = 5 * 1024 * 1024;
 
 const manualJobFetchSchema = z.object({
   url: z.string().trim().url().max(2000),
@@ -63,8 +71,10 @@ manualJobsRouter.post("/fetch", async (req: Request, res: Response) => {
   try {
     const input = manualJobFetchSchema.parse(req.body ?? {});
 
-    const response = await fetch(input.url, {
+    const response = await safeFetchText(input.url, {
       signal: controller.signal,
+      maxRedirects: MANUAL_FETCH_MAX_REDIRECTS,
+      maxBytes: MANUAL_FETCH_MAX_BYTES,
       headers: {
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -84,7 +94,7 @@ manualJobsRouter.post("/fetch", async (req: Request, res: Response) => {
       );
     }
 
-    const html = await response.text();
+    const html = response.body;
     const dom = new JSDOM(html);
     const document = dom.window.document;
 
@@ -169,6 +179,19 @@ manualJobsRouter.post("/fetch", async (req: Request, res: Response) => {
   } catch (error) {
     if (error instanceof z.ZodError) {
       return fail(res, badRequest(error.message, error.flatten()));
+    }
+    if (error instanceof UnsafeUrlError) {
+      return fail(res, badRequest(`URL not allowed: ${error.message}`));
+    }
+    if (error instanceof ResponseTooLargeError) {
+      return fail(
+        res,
+        new AppError({
+          status: 502,
+          code: "UPSTREAM_ERROR",
+          message: "The page is too large to import.",
+        }),
+      );
     }
     if (error instanceof Error && error.name === "AbortError") {
       return fail(res, requestTimeout());

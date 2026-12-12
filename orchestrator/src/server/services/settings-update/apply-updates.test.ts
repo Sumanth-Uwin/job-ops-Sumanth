@@ -34,7 +34,6 @@ describe("applySettingsUpdates", () => {
 
     const plan = await applySettingsUpdates({
       model: "gpt-4o-mini",
-      ukvisajobsMaxJobs: 42,
       adzunaMaxJobsPerTerm: 25,
       searchTerms: ["backend", "platform"],
       llmProvider: "openai",
@@ -42,11 +41,10 @@ describe("applySettingsUpdates", () => {
       adzunaAppKey: "app-key",
     });
 
-    expect(settingsRepo.setSetting).toHaveBeenCalledTimes(7);
+    expect(settingsRepo.setSetting).toHaveBeenCalledTimes(6);
     expect(vi.mocked(settingsRepo.setSetting).mock.calls).toEqual(
       expect.arrayContaining([
         ["model", "gpt-4o-mini"],
-        ["ukvisajobsMaxJobs", "42"],
         ["adzunaMaxJobsPerTerm", "25"],
         ["searchTerms", '["backend","platform"]'],
         ["llmProvider", "openai"],
@@ -134,24 +132,4 @@ describe("applySettingsUpdates", () => {
     );
   });
 
-  it("marks Reactive Resume cache clearing when RxResume settings change", async () => {
-    const settingsRepo = await import("@server/repositories/settings");
-
-    const plan = await applySettingsUpdates({
-      rxresumeMode: "v4",
-      rxresumeUrl: "https://resume.example.com",
-      rxresumeBaseResumeId: "resume-123",
-    });
-
-    expect(vi.mocked(settingsRepo.setSetting).mock.calls).toEqual(
-      expect.arrayContaining([
-        ["rxresumeMode", "v4"],
-        ["rxresumeUrl", "https://resume.example.com"],
-        ["rxresumeBaseResumeId", "resume-123"],
-        ["rxresumeBaseResumeIdV4", "resume-123"],
-      ]),
-    );
-    expect(plan.shouldClearRxResumeCaches).toBe(true);
-    expect(plan.shouldRefreshBackupScheduler).toBe(false);
-  });
 });

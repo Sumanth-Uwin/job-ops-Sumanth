@@ -1,4 +1,8 @@
 import type { JobListItem } from "@shared/types.js";
+import {
+  EXPERIENCE_PRIORITY_OPTIONS,
+  isExperiencePriority,
+} from "@shared/types.js";
 import { cn } from "@/lib/utils";
 import { defaultStatusToken, statusTokens } from "./constants";
 
@@ -26,6 +30,11 @@ export const JobRowContent = ({
   const hasScore = job.suitabilityScore != null;
   const statusToken = statusTokens[job.status] ?? defaultStatusToken;
   const suitabilityTone = getSuitabilityScoreTone(job.suitabilityScore ?? 0);
+  const experienceLabel = isExperiencePriority(job.experiencePriority)
+    ? EXPERIENCE_PRIORITY_OPTIONS.find(
+        (option) => option.value === job.experiencePriority,
+      )?.label
+    : undefined;
 
   return (
     <div className={cn("flex min-w-0 flex-1 items-center gap-3", className)}>
@@ -59,6 +68,11 @@ export const JobRowContent = ({
           <div className="truncate text-xs text-muted-foreground mt-0.5">
             {job.salary}
           </div>
+        )}
+        {experienceLabel && (
+          <span className="mt-1 inline-flex rounded border border-border/60 px-1.5 py-px text-[10px] leading-tight text-muted-foreground">
+            {experienceLabel}
+          </span>
         )}
       </div>
 

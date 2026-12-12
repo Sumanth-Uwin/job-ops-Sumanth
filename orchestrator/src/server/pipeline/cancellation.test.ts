@@ -25,6 +25,7 @@ vi.mock("../repositories/pipeline", () => ({
     jobsProcessed: 0,
     errorMessage: null,
   })),
+  reconcileOrphanedRuns: vi.fn(async () => 0),
   updatePipelineRun: vi.fn(async () => undefined),
 }));
 
@@ -36,7 +37,8 @@ vi.mock("./steps", () => ({
         stepState.setResolver(resolve);
       }),
   ),
-  importJobsStep: vi.fn(async () => ({ created: 0, skipped: 0 })),
+  importJobsStep: vi.fn(async () => ({ created: 0, skipped: 0, newJobIds: [] })),
+  matchSavedSearchesStep: vi.fn(async () => ({ matchRows: 0 })),
   scoreJobsStep: vi.fn(async () => ({ unprocessedJobs: [], scoredJobs: [] })),
   selectJobsStep: vi.fn(() => []),
   processJobsStep: vi.fn(async () => ({ processedCount: 0 })),

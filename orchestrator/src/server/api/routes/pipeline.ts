@@ -14,6 +14,10 @@ import {
   type ExtractorRegistry,
   getExtractorRegistry,
 } from "@server/extractors/registry";
+// Imported from their own small modules (not the pipeline index) so the
+// route stays light and these are never stubbed out with the orchestrator.
+import { ensureOrphanedRunsReconciled } from "@server/pipeline/orphaned-runs";
+import { SCORE_ALL_BUSY_MESSAGE } from "@server/pipeline/run-state";
 import {
   getPipelineStatus,
   requestPipelineCancel,
@@ -22,6 +26,7 @@ import {
 } from "@server/pipeline/index";
 import * as pipelineRepo from "@server/repositories/pipeline";
 import { simulatePipelineRun } from "@server/services/demo-simulator";
+import { isScoreAllRunning } from "@server/services/score-all-runner";
 import { PIPELINE_EXTRACTOR_SOURCE_IDS } from "@shared/extractors";
 import {
   EXPERIENCE_PRIORITY_VALUES,
@@ -37,6 +42,7 @@ export const pipelineRouter = Router();
  */
 pipelineRouter.get("/status", async (_req: Request, res: Response) => {
   try {
+    await ensureOrphanedRunsReconciled();
     const { isRunning } = getPipelineStatus();
     const lastRun = await pipelineRepo.getLatestPipelineRun();
     const data: PipelineStatusResponse = {
@@ -86,6 +92,7 @@ pipelineRouter.get("/progress", (req: Request, res: Response) => {
  */
 pipelineRouter.get("/runs", async (_req: Request, res: Response) => {
   try {
+    await ensureOrphanedRunsReconciled();
     const runs = await pipelineRepo.getRecentPipelineRuns(20);
     ok(res, runs);
   } catch (error) {
@@ -106,6 +113,7 @@ pipelineRouter.get("/runs", async (_req: Request, res: Response) => {
 const runPipelineSchema = z.object({
   topN: z.number().min(1).max(50).optional(),
   minSuitabilityScore: z.number().min(0).max(100).optional(),
+  enableScoring: z.boolean().optional(),
   sources: z
     .array(
       z.enum(
@@ -132,6 +140,12 @@ const runPipelineSchema = z.object({
 pipelineRouter.post("/run", async (req: Request, res: Response) => {
   try {
     const config = runPipelineSchema.parse(req.body);
+    // Score-all and the pipeline both write job scores; never run together.
+    // runPipeline() enforces this for every entry point; checking here as
+    // well lets this route answer 409 instead of starting a no-op run.
+    if (isScoreAllRunning()) {
+      return fail(res, conflict(SCORE_ALL_BUSY_MESSAGE));
+    }
     if (config.sources && config.sources.length > 0) {
       let registry: ExtractorRegistry;
       try {
@@ -172,9 +186,18 @@ pipelineRouter.post("/run", async (req: Request, res: Response) => {
 
     // Start pipeline in background
     runWithRequestContext({}, () => {
-      runPipeline(config).catch((error) => {
-        logger.error("Background pipeline run failed", error);
-      });
+      runPipeline(config)
+        .then((result) => {
+          if (result.busy) {
+            logger.warn("Pipeline run refused", {
+              route: "/api/pipeline/run",
+              busy: result.busy,
+            });
+          }
+        })
+        .catch((error) => {
+          logger.error("Background pipeline run failed", error);
+        });
     });
     ok(res, { message: "Pipeline started" });
   } catch (error) {

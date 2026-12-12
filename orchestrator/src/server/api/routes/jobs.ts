@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   AppError,
   type AppErrorCode,
@@ -6,6 +5,7 @@ import {
   conflict,
   notFound,
   toAppError,
+  unprocessableEntity,
 } from "@infra/errors";
 import { fail, ok, okWithMeta } from "@infra/http";
 import { logger } from "@infra/logger";
@@ -13,11 +13,7 @@ import { trackServerProductEvent } from "@infra/product-analytics";
 import { sanitizeWebhookPayload } from "@infra/sanitize";
 import { setupSse, startSseHeartbeat, writeSseData } from "@infra/sse";
 import { isDemoMode, sendDemoBlocked } from "@server/config/demo";
-import {
-  generateFinalPdf,
-  processJob,
-  summarizeJob,
-} from "@server/pipeline/index";
+import { processJob, summarizeJob } from "@server/pipeline/index";
 import * as jobsRepo from "@server/repositories/jobs";
 import * as settingsRepo from "@server/repositories/settings";
 import {
@@ -28,6 +24,7 @@ import {
   transitionStage,
   updateStageEvent,
 } from "@server/services/applicationTracking";
+import { generateCoverLetterTectonic } from "@server/services/cover-letter-tectonic";
 import {
   simulateApplyJob,
   simulateGeneratePdf,
@@ -35,10 +32,9 @@ import {
   simulateRescoreJob,
   simulateSummarizeJob,
 } from "@server/services/demo-simulator";
-import { getProfile } from "@server/services/profile";
-import { generateCoverLetterTectonic } from "@server/services/cover-letter-tectonic";
-import { generatePdf } from "@server/services/pdf";
 import { resolveJobScoringEnhancements } from "@server/services/job-scoring";
+import { generatePdf, type TailoredPdfContent } from "@server/services/pdf";
+import { getProfile } from "@server/services/profile";
 import { listResumeMatchesForJob } from "@server/services/resume-recommendation";
 import { scoreJobSuitability } from "@server/services/scorer";
 import { getTracerReadiness } from "@server/services/tracer-links";
@@ -47,13 +43,17 @@ import { asyncPool } from "@server/utils/async-pool";
 import {
   APPLICATION_OUTCOMES,
   APPLICATION_STAGES,
+  EXPERIENCE_PRIORITY_VALUES,
+  JOB_FEED_SORT_KEYS,
   type Job,
   type JobAction,
   type JobActionResponse,
   type JobActionResult,
   type JobActionStreamEvent,
+  type JobFeedFilters,
   type JobListItem,
   type JobStatus,
+  type JobsFeedResponse,
   type JobsListResponse,
   type JobsRevisionResponse,
 } from "@shared/types";
@@ -62,6 +62,18 @@ import { z } from "zod";
 
 export const jobsRouter = Router();
 const JOB_ACTION_CONCURRENCY = 4;
+const DEFAULT_JOBS_PAGE_SIZE = 50;
+const DEFAULT_SORT_DIRECTION: Record<
+  (typeof JOB_FEED_SORT_KEYS)[number],
+  "asc" | "desc"
+> = {
+  datePosted: "desc",
+  discoveredAt: "desc",
+  score: "desc",
+  salary: "desc",
+  title: "asc",
+  employer: "asc",
+};
 
 const tailoredSkillsPayloadSchema = z.array(
   z.object({
@@ -177,9 +189,13 @@ const updateJobSchema = z.object({
         });
       }
     }),
+  tailoredExperience: z.string().optional(),
+  tailoredProjects: z.string().optional(),
+  tailoredEducation: z.string().optional(),
+  tailoredCertifications: z.string().optional(),
   selectedProjectIds: z.string().optional(),
-  pdfPath: z.string().optional(),
-  coverLetterPath: z.string().optional(),
+  // pdfPath / coverLetterPath are server-managed and intentionally not
+  // client-writable: a client-supplied path would be served as a file.
   tracerLinksEnabled: z.boolean().optional(),
   sponsorMatchScore: z.number().min(0).max(100).optional(),
   sponsorMatchNames: z.string().optional(),
@@ -238,6 +254,38 @@ const jobActionRequestSchema = z.discriminatedUnion("action", [
 const listJobsQuerySchema = z.object({
   status: z.string().optional(),
   view: z.enum(["full", "list"]).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(200).optional(),
+  search: z.string().optional(),
+  sources: z.string().optional(),
+  location: z.string().optional(),
+  remoteType: z.enum(["remote", "hybrid", "onsite"]).optional(),
+  salaryMin: z.coerce.number().optional(),
+  salaryMax: z.coerce.number().optional(),
+  datePosted: z.enum(["24h", "3d", "7d", "30d"]).optional(),
+  savedSearchId: z.string().trim().max(64).optional(),
+  // Comma-separated experience categories, e.g. "entry_level,1_2_years".
+  experiencePriority: z
+    .string()
+    .optional()
+    .transform((value) =>
+      value
+        ?.split(",")
+        .map((v) => v.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.enum(EXPERIENCE_PRIORITY_VALUES)).optional()),
+  includeUnknownExperience: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value !== "false"),
+  // "true" excludes closed jobs (closedAt set), as the feed tabs do.
+  open: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((value) => value === "true"),
+  sort: z.enum(JOB_FEED_SORT_KEYS).optional(),
+  sortDir: z.enum(["asc", "desc"]).optional(),
 });
 
 const jobsRevisionQuerySchema = z.object({
@@ -528,8 +576,13 @@ function mapJobActionFailure(
 }
 
 /**
- * GET /api/jobs - List all jobs
- * Query params: status (comma-separated list of statuses to filter)
+ * GET /api/jobs - List jobs
+ * Query params: status, page, pageSize, search, sources, location, remoteType, salaryMin, salaryMax, datePosted,
+ * savedSearchId, experiencePriority (comma-separated), includeUnknownExperience (true|false, default true),
+ * open (true = exclude closed jobs), sort (JOB_FEED_SORT_KEYS), sortDir (asc|desc).
+ *
+ * Results are only paginated when `page` or `pageSize` is supplied; otherwise
+ * every matching row is returned (page=1, pageSize=row count).
  */
 jobsRouter.get("/", async (req: Request, res: Response) => {
   try {
@@ -544,43 +597,135 @@ jobsRouter.get("/", async (req: Request, res: Response) => {
       );
     }
 
-    const statusFilter = parsedQuery.data.status;
+    const {
+      status: statusFilter,
+      view,
+      page: requestedPage,
+      pageSize: requestedPageSize,
+      search,
+      sources,
+      location,
+      remoteType,
+      salaryMin,
+      salaryMax,
+      datePosted,
+      savedSearchId,
+      experiencePriority,
+      includeUnknownExperience,
+      open: openOnly,
+      sort,
+      sortDir,
+    } = parsedQuery.data;
+
     const statuses = parseStatusFilter(statusFilter);
-    const view = parsedQuery.data.view ?? "list";
+    const isPaginated =
+      requestedPage !== undefined || requestedPageSize !== undefined;
+    const page = requestedPage ?? 1;
+    const pageSize = isPaginated
+      ? (requestedPageSize ?? DEFAULT_JOBS_PAGE_SIZE)
+      : undefined;
+    const experiencePriorities =
+      experiencePriority && experiencePriority.length > 0
+        ? experiencePriority
+        : undefined;
+    const hasFilters = !!(
+      search ||
+      sources ||
+      location ||
+      remoteType ||
+      salaryMin ||
+      salaryMax ||
+      datePosted ||
+      savedSearchId ||
+      experiencePriorities
+    );
 
-    const jobs: Array<Job | JobListItem> =
-      view === "list"
-        ? await jobsRepo.getJobListItems(statuses)
-        : await jobsRepo.getAllJobs(statuses);
-    const stats = await jobsRepo.getJobStats();
-    const revision = await jobsRepo.getJobsRevision(statuses);
+    const filters: JobFeedFilters | undefined = hasFilters
+      ? {
+          search: search || undefined,
+          sources: sources?.split(",").filter(Boolean),
+          location: location || undefined,
+          remoteType,
+          salaryMin,
+          salaryMax,
+          datePosted,
+          savedSearchId: savedSearchId || undefined,
+          experiencePriorities,
+          includeUnknownExperience,
+        }
+      : undefined;
 
-    const response: JobsListResponse<Job | JobListItem> = {
-      jobs,
-      total: jobs.length,
+    const resolvedView = view ?? "list";
+
+    if (
+      resolvedView === "full" &&
+      !hasFilters &&
+      !isPaginated &&
+      !openOnly &&
+      !sort
+    ) {
+      const jobs: Job[] = await jobsRepo.getAllJobs(statuses);
+      const stats = await jobsRepo.getJobStats();
+      const revision = await jobsRepo.getJobsRevision(statuses);
+      const response: JobsListResponse<Job> = {
+        jobs,
+        total: jobs.length,
+        filtered: jobs.length,
+        page: 1,
+        pageSize: jobs.length,
+        byStatus: stats,
+        revision: revision.revision,
+      };
+      ok(res, response);
+      return;
+    }
+
+    const result = await jobsRepo.getFilteredJobListItems({
+      statuses,
+      filters,
+      openOnly,
+      sort: sort
+        ? { key: sort, direction: sortDir ?? DEFAULT_SORT_DIRECTION[sort] }
+        : undefined,
+      page,
+      pageSize,
+    });
+    const [stats, openByStatus, revision] = await Promise.all([
+      jobsRepo.getJobStats(),
+      jobsRepo.getOpenJobStatusCounts(filters),
+      jobsRepo.getJobsRevision(statuses),
+    ]);
+
+    const response: JobsFeedResponse<JobListItem> = {
+      jobs: result.items,
+      total: result.total,
+      filtered: result.filtered,
+      page: isPaginated ? page : 1,
+      pageSize: pageSize ?? result.items.length,
       byStatus: stats,
+      openByStatus,
       revision: revision.revision,
     };
 
     logger.info("Jobs list fetched", {
       route: "GET /api/jobs",
-      view,
+      view: resolvedView,
       statusFilter: statusFilter ?? null,
+      page: response.page,
+      pageSize: response.pageSize,
+      isPaginated,
+      openOnly,
+      sort: sort ?? null,
+      hasFilters,
       revision: revision.revision,
-      returnedCount: jobs.length,
+      returnedCount: result.items.length,
+      filteredTotal: result.filtered,
     });
 
     ok(res, response);
   } catch (error) {
-    const err =
-      error instanceof AppError
-        ? error
-        : new AppError({
-            status: 500,
-            code: "INTERNAL_ERROR",
-            message: error instanceof Error ? error.message : "Unknown error",
-          });
-    fail(res, err);
+    logger.error("Jobs list failed", { route: "GET /api/jobs", error });
+    fail(res, toAppError(error));
   }
 });
 
@@ -896,71 +1041,153 @@ jobsRouter.post("/:id/process", async (req: Request, res: Response) => {
   ok(res, result.job);
 });
 
+function parseJsonArray<T>(value: string | null | undefined): T[] | undefined {
+  if (!value) return undefined;
+  const parsed: unknown = JSON.parse(value);
+  return Array.isArray(parsed) ? (parsed as T[]) : undefined;
+}
+
+/** Map a job's stored tailoring (incl. manual overrides) to PDF input. */
+function buildTailoredPdfContent(job: Job): TailoredPdfContent {
+  return {
+    summary: job.tailoredSummary,
+    headline: job.tailoredHeadline,
+    skills: parseJsonArray<{ name: string; keywords: string[] }>(
+      job.tailoredSkills,
+    ),
+    experience: parseJsonArray<{
+      company: string;
+      position: string;
+      summary: string;
+    }>(job.tailoredExperience),
+  };
+}
+
+/**
+ * POST /api/jobs/:id/generate-pdf - Generate the tailored resume PDF.
+ *
+ * Uses the job's current tailoring (including manual summary/headline/skills
+ * overrides). Tailoring only runs first when content is missing, or when
+ * `?force=true` asks for a fresh re-tailor (which clears the cached fields).
+ */
 jobsRouter.post("/:id/generate-pdf", async (req: Request, res: Response) => {
-  const requestId = req.headers["x-request-id"] as string | undefined ?? randomUUID();
-  res.setHeader("x-request-id", requestId);
-
-  const job = await jobsRepo.getJobById(req.params.id);
-  if (!job) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found" });
-
-  const jobLogger = logger.child({ jobId: job.id, requestId, route: "generate-pdf" });
+  const jobId = req.params.id;
+  const forceRaw = req.query.force as string | undefined;
+  const forceRetailor = forceRaw === "1" || forceRaw === "true";
+  const jobLogger = logger.child({
+    jobId,
+    route: "POST /api/jobs/:id/generate-pdf",
+  });
 
   try {
-    // Always re-tailor before PDF generation to ensure the latest prompt and
-    // fresh Claude output is used — never rely on potentially stale DB data.
-    jobLogger.info("Running tailoring before PDF generation", {
-      hadExistingSummary: !!job.tailoredSummary,
-      hadExistingExperience: !!job.tailoredExperience,
-    });
-
-    const tailorResult = await summarizeJob(job.id, { force: true });
-
-    if (!tailorResult.success) {
-      jobLogger.warn("Tailoring before PDF failed", { error: tailorResult.error });
-      return fail(res, {
-        name: "AppError",
-        status: 500,
-        code: "INTERNAL_ERROR" as const,
-        message: `Tailoring failed before PDF generation: ${tailorResult.error ?? "unknown error"}`,
-      });
+    if (isDemoMode()) {
+      const simulated = await simulateGeneratePdf(jobId);
+      if (!simulated.success) {
+        return fail(
+          res,
+          badRequest(simulated.error ?? "Failed to generate a resume PDF"),
+        );
+      }
+      const demoJob = await jobsRepo.getJobById(jobId);
+      if (!demoJob) return fail(res, notFound("Job not found"));
+      return okWithMeta(res, demoJob, { simulated: true });
     }
 
-    jobLogger.info("Tailoring completed — fetching fresh job data for PDF");
+    const job = await jobsRepo.getJobById(jobId);
+    if (!job) return fail(res, notFound("Job not found"));
 
-    // Re-fetch job to get freshly saved tailored content
+    const hasTailoredContent =
+      !!job.tailoredSummary &&
+      !!job.tailoredHeadline &&
+      !!job.tailoredExperience;
+
+    if (!hasTailoredContent || forceRetailor) {
+      if (forceRetailor && hasTailoredContent) {
+        // Explicit regenerate: null (not undefined) so the columns are cleared.
+        jobLogger.info("Force re-tailor requested, clearing cached tailoring");
+        await jobsRepo.updateJob(job.id, {
+          tailoredSummary: null,
+          tailoredHeadline: null,
+          tailoredSkills: null,
+          tailoredExperience: null,
+        });
+      } else {
+        jobLogger.info("Tailored content missing, tailoring before PDF", {
+          hadSummary: !!job.tailoredSummary,
+          hadHeadline: !!job.tailoredHeadline,
+          hadExperience: !!job.tailoredExperience,
+        });
+      }
+
+      const tailorResult = await summarizeJob(job.id, { force: true });
+      if (!tailorResult.success) {
+        jobLogger.warn("Tailoring before PDF generation failed", {
+          error: tailorResult.error,
+        });
+        return fail(
+          res,
+          new AppError({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "Failed to tailor the resume before generating the PDF",
+          }),
+        );
+      }
+    }
+
+    // Re-fetch so the PDF uses the latest (possibly just tailored) content.
     const freshJob = await jobsRepo.getJobById(job.id);
-    if (!freshJob) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found after tailoring" });
+    if (!freshJob) return fail(res, notFound("Job not found"));
 
-    const tailoredContent = {
-      summary: freshJob.tailoredSummary,
-      headline: freshJob.tailoredHeadline,
-      skills: freshJob.tailoredSkills ? JSON.parse(freshJob.tailoredSkills) : undefined,
-      experience: freshJob.tailoredExperience ? JSON.parse(freshJob.tailoredExperience) : undefined,
-    };
+    const tailoredContent = buildTailoredPdfContent(freshJob);
 
     jobLogger.info("Generating PDF", {
+      forced: forceRetailor,
       hasSummary: !!tailoredContent.summary,
       hasHeadline: !!tailoredContent.headline,
       hasSkills: Array.isArray(tailoredContent.skills),
-      hasExperience: Array.isArray(tailoredContent.experience),
-      experienceRolesCount: Array.isArray(tailoredContent.experience) ? tailoredContent.experience.length : 0,
-      firstBulletSample: Array.isArray(tailoredContent.experience)
-        ? tailoredContent.experience[0]?.summary?.split("\n")?.[0]?.slice(0, 80)
-        : "(none)",
+      experienceRolesCount: tailoredContent.experience?.length ?? 0,
     });
 
-    const result = await generatePdf(freshJob.id, tailoredContent, freshJob.jobDescription || "", undefined, freshJob.selectedProjectIds, { tracerLinksEnabled: freshJob.tracerLinksEnabled ?? false });
-    if (!result.success) return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message: result.error ?? "PDF generation failed" });
-    const updatedJob = await jobsRepo.updateJob(freshJob.id, { pdfPath: result.pdfPath ?? undefined });
+    const result = await generatePdf(
+      freshJob.id,
+      tailoredContent,
+      freshJob.jobDescription || "",
+      undefined,
+      freshJob.selectedProjectIds,
+      {
+        tracerLinksEnabled: freshJob.tracerLinksEnabled ?? false,
+        requestOrigin: resolveRequestOrigin(req),
+      },
+    );
+    if (!result.success) {
+      jobLogger.warn("PDF generation failed", { error: result.error });
+      return fail(
+        res,
+        unprocessableEntity(result.error ?? "Failed to generate a resume PDF"),
+      );
+    }
+
+    const updatedJob = await jobsRepo.updateJob(freshJob.id, {
+      pdfPath: result.pdfPath ?? undefined,
+    });
+    if (!updatedJob) return fail(res, notFound("Job not found"));
     return ok(res, updatedJob);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "PDF generation failed";
-    jobLogger.error("generate-pdf failed", { error: message });
-    return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message });
+  } catch (error) {
+    jobLogger.error("generate-pdf failed", { error });
+    return fail(
+      res,
+      error instanceof AppError
+        ? error
+        : new AppError({
+            status: 500,
+            code: "INTERNAL_ERROR",
+            message: "PDF generation failed",
+            cause: error,
+          }),
+    );
   }
 });
-
-
 
 jobsRouter.post("/:id/skip", async (req: Request, res: Response) => {
   const result = await executeJobActionForJob("skip", req.params.id);
@@ -1307,48 +1534,6 @@ jobsRouter.post("/:id/check-sponsor", async (req: Request, res: Response) => {
   }
 });
 
-/**
- * POST /api/jobs/:id/generate-pdf - Generate PDF using current manual overrides
- */
-jobsRouter.post("/:id/generate-pdf", async (req: Request, res: Response) => {
-  try {
-    if (isDemoMode()) {
-      const result = await simulateGeneratePdf(req.params.id);
-      if (!result.success) {
-        return fail(
-          res,
-          badRequest(result.error ?? "Failed to generate a resume PDF"),
-        );
-      }
-      const job = await jobsRepo.getJobById(req.params.id);
-      if (!job) {
-        return fail(res, notFound("Job not found"));
-      }
-      return okWithMeta(res, job, { simulated: true });
-    }
-
-    const result = await generateFinalPdf(req.params.id, {
-      requestOrigin: resolveRequestOrigin(req),
-      analyticsOrigin: "generate_pdf",
-    });
-
-    if (!result.success) {
-      return fail(
-        res,
-        badRequest(result.error ?? "Failed to generate a resume PDF"),
-      );
-    }
-
-    const job = await jobsRepo.getJobById(req.params.id);
-    if (!job) {
-      return fail(res, notFound("Job not found"));
-    }
-    ok(res, job);
-  } catch (error) {
-    fail(res, toAppError(error));
-  }
-});
-
 jobsRouter.get("/:id/resume-matches", async (req: Request, res: Response) => {
   try {
     const job = await jobsRepo.getJobById(req.params.id);
@@ -1380,14 +1565,27 @@ jobsRouter.post(
   async (req: Request, res: Response) => {
     try {
       const job = await jobsRepo.getJobById(req.params.id);
-      if (!job) return fail(res, { name: "AppError", status: 404, code: "NOT_FOUND" as const, message: "Job not found" });
+      if (!job)
+        return fail(res, {
+          name: "AppError",
+          status: 404,
+          code: "NOT_FOUND" as const,
+          message: "Job not found",
+        });
 
       const result = await generateCoverLetterTectonic(job);
       if (!result.success) {
-        return fail(res, { name: "AppError", status: 500, code: "INTERNAL_ERROR" as const, message: result.error ?? "Failed to generate cover letter" });
+        return fail(res, {
+          name: "AppError",
+          status: 500,
+          code: "INTERNAL_ERROR" as const,
+          message: result.error ?? "Failed to generate cover letter",
+        });
       }
 
-      const updatedJob = await jobsRepo.updateJob(job.id, { coverLetterPath: result.pdfPath ?? undefined });
+      const updatedJob = await jobsRepo.updateJob(job.id, {
+        coverLetterPath: result.pdfPath ?? undefined,
+      });
       ok(res, updatedJob);
     } catch (error) {
       fail(res, toAppError(error));

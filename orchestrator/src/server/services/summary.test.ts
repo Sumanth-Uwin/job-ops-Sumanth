@@ -82,13 +82,13 @@ describe("generateTailoring", () => {
       "Avoid these words or phrases: synergy",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Output language (summary + skills): German",
+      "- Language: German",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Do NOT translate or paraphrase, even when writing in German.",
+      "Write in German.",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Copy the Job Title from the JD exactly",
+      "Copy the Job Title from the JD",
     );
   });
 
@@ -119,7 +119,7 @@ describe("generateTailoring", () => {
       "Always respond in French",
     );
     expect(request?.messages?.[0]?.content).toContain(
-      "Output language (summary + skills): German",
+      "- Language: German",
     );
   });
 

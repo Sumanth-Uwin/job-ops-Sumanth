@@ -12,6 +12,7 @@ import {
   discoverExperiences,
   tailorResume,
 } from "../../services/tailoring";
+import type { SuccessProfile, Gap } from "../../services/tailoring";
 import { badRequest, toAppError } from "@infra/errors";
 import { ok, fail } from "@infra/http";
 import { logger } from "@infra/logger";
@@ -96,8 +97,8 @@ tailoringRouter.post(
 
       const result = await discoverExperiences(
         profile as ResumeProfile,
-        successProfile,
-        gaps,
+        successProfile as SuccessProfile,
+        gaps as Gap[],
       );
       return ok(res, result);
     } catch (error) {
@@ -151,7 +152,7 @@ tailoringRouter.post("/tailor-resume", async (req: Request, res: Response) => {
     const result = await tailorResume(
       profile as ResumeProfile,
       jobDescription,
-      successProfile,
+      successProfile as SuccessProfile,
     );
     return ok(res, result);
   } catch (error) {

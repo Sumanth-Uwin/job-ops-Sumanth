@@ -1,7 +1,9 @@
 import * as api from "@client/api";
 import { renderHookWithQueryClient } from "@client/test/renderWithQueryClient";
+import type { JobStatus } from "@shared/types";
 import { act, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { queryKeys } from "@/client/lib/queryKeys";
 import { useOrchestratorData } from "./useOrchestratorData";
 
 const renderHook = (callback: () => ReturnType<typeof useOrchestratorData>) =>
@@ -135,6 +137,73 @@ describe("useOrchestratorData", () => {
     });
 
     expect((result.current.jobs[0] as any)?.id).toBe("newest");
+  });
+
+  it("sends tab statuses, sort, paging and experience filters to getJobs", async () => {
+    const feedFilters = {
+      statuses: ["ready", "processing"] as JobStatus[],
+      openOnly: true,
+      sort: "score" as const,
+      sortDirection: "desc" as const,
+      experiencePriorities: ["entry_level" as const],
+      includeUnknownExperience: false,
+      page: 2,
+      pageSize: 50,
+    };
+    const { result } = renderHook(() => useOrchestratorData(null, feedFilters));
+
+    await waitFor(() => {
+      expect((result.current.jobs[0] as any)?.id).toBe("initial");
+    });
+
+    expect(api.getJobs).toHaveBeenCalledWith(
+      expect.objectContaining({
+        view: "list",
+        statuses: ["ready", "processing"],
+        openOnly: true,
+        sort: "score",
+        sortDirection: "desc",
+        experiencePriorities: ["entry_level"],
+        includeUnknownExperience: false,
+        page: 2,
+        pageSize: 50,
+      }),
+    );
+  });
+
+  it("exposes server open status counts, falling back to byStatus", async () => {
+    const openByStatus = {
+      discovered: 3,
+      processing: 0,
+      ready: 5,
+      applied: 1,
+      in_progress: 0,
+      skipped: 0,
+      expired: 0,
+    };
+    vi.mocked(api.getJobs).mockResolvedValue({
+      ...makeResponse("with-counts"),
+      openByStatus,
+    } as any);
+    const { result } = renderHook(() => useOrchestratorData(null));
+
+    await waitFor(() => {
+      expect(result.current.openStatusCounts).toEqual(openByStatus);
+    });
+  });
+
+  it("does not write a filtered page into the shared jobs list cache", async () => {
+    const { result, queryClient } = renderHookWithQueryClient(() =>
+      useOrchestratorData(null),
+    );
+
+    await waitFor(() => {
+      expect((result.current.jobs[0] as any)?.id).toBe("initial");
+    });
+
+    expect(
+      queryClient.getQueryData(queryKeys.jobs.list({ view: "list" })),
+    ).toBeUndefined();
   });
 
   it("checks revision every 30s and skips full reload when unchanged", async () => {
@@ -667,7 +736,9 @@ describe("useOrchestratorData", () => {
     const { result } = renderHook(() => useOrchestratorData("job-1"));
 
     await waitFor(() => {
-      expect(api.getJobs).toHaveBeenCalledWith({ view: "list" });
+      expect(api.getJobs).toHaveBeenCalledWith(
+        expect.objectContaining({ view: "list" }),
+      );
     });
 
     await waitFor(() => {

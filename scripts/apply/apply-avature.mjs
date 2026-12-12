@@ -3,7 +3,7 @@
  * Usage: node apply-avature.mjs [job-url] [resume-path]
  *   or:  node apply-avature.mjs --queue queue.json
  *
- * Requires: AVATURE_EMAIL and AVATURE_PASSWORD env vars (or hardcode in credentials below)
+ * Requires: AVATURE_EMAIL and AVATURE_PASSWORD env vars (the script exits if either is missing)
  * Run with --dry-run to stop before Submit for manual review.
  */
 
@@ -16,10 +16,24 @@ import { dirname, join } from 'path';
 const __dir = dirname(fileURLToPath(import.meta.url));
 
 // ── Credentials ──────────────────────────────────────────────────────────────
-const CREDENTIALS = {
-  email: process.env.AVATURE_EMAIL || 'pabbasumant@gmail.com',
-  password: process.env.AVATURE_PASSWORD || 'Pa11word@123',
-};
+// Credentials must come from the environment. Never hardcode them here.
+function loadCredentials() {
+  const email = (process.env.AVATURE_EMAIL || '').trim();
+  const password = process.env.AVATURE_PASSWORD || '';
+  const missing = [];
+  if (!email) missing.push('AVATURE_EMAIL');
+  if (!password) missing.push('AVATURE_PASSWORD');
+  if (missing.length > 0) {
+    console.error(
+      `[avature] Missing required environment variable(s): ${missing.join(', ')}. ` +
+        'Set them in your shell or a local (uncommitted) .env before running this script.',
+    );
+    process.exit(1);
+  }
+  return { email, password };
+}
+
+const CREDENTIALS = loadCredentials();
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 async function fillReact(page, selector, value) {

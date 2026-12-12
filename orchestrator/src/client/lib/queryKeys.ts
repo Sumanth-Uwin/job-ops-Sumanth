@@ -32,6 +32,9 @@ export const queryKeys = {
     all: ["jobs"] as const,
     inProgressBoard: () =>
       [...queryKeys.jobs.all, "in-progress-board"] as const,
+    // HomePage caches a derived overview (not a JobsListResponse), so it must
+    // not share a key with raw job list queries.
+    homeOverview: () => [...queryKeys.jobs.all, "home-overview"] as const,
     list: (options?: { statuses?: JobStatus[]; view?: "list" | "full" }) =>
       [...queryKeys.jobs.all, "list", options ?? {}] as const,
     revision: (options?: { statuses?: JobStatus[] }) =>
@@ -44,6 +47,11 @@ export const queryKeys = {
   pipeline: {
     all: ["pipeline"] as const,
     status: () => [...queryKeys.pipeline.all, "status"] as const,
+  },
+  scoreAll: {
+    all: ["score-all"] as const,
+    status: () => [...queryKeys.scoreAll.all, "status"] as const,
+    dryRun: () => [...queryKeys.scoreAll.all, "dry-run"] as const,
   },
   visaSponsors: {
     all: ["visa-sponsors"] as const,

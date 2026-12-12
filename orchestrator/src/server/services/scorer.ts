@@ -6,17 +6,55 @@ import { logger } from "@infra/logger";
 import { getDefaultPromptTemplate } from "@shared/prompt-template-definitions.js";
 import type { ExperiencePriority, Job } from "@shared/types";
 import { applyExperiencePriorityAdjustment } from "./experience-priority";
+import { applySalaryPenalty, type SuitabilityResult } from "./heuristic-scorer";
 import { LlmService } from "./llm/service";
-import type { JsonSchemaDefinition } from "./llm/types";
+import type { JsonSchemaDefinition, LlmResponse } from "./llm/types";
 import { stripMarkdownCodeFences } from "./llm/utils/json";
 import { resolveLlmModel } from "./modelSelection";
 import { renderPromptTemplate } from "./prompt-templates";
 import { getEffectiveSettings } from "./settings";
 
-interface SuitabilityResult {
-  score: number; // 0-100
-  reason: string; // Explanation
+export {
+  type HeuristicScoringOptions,
+  type SuitabilityResult,
+  scoreJobHeuristic,
+} from "./heuristic-scorer";
+
+export type ScoringUnavailableReason =
+  | "no_api_key"
+  | "llm_error"
+  | "invalid_response";
+
+/**
+ * Thrown by scoreJobSuitability when `failOnMock` is set and a real LLM score
+ * could not be produced (instead of silently returning a keyword mock score).
+ */
+export class ScoringUnavailableError extends Error {
+  readonly reason: ScoringUnavailableReason;
+  readonly jobId: string;
+
+  constructor(
+    reason: ScoringUnavailableReason,
+    jobId: string,
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "ScoringUnavailableError";
+    this.reason = reason;
+    this.jobId = jobId;
+  }
 }
+
+export type ScoreJobSuitabilityOptions = {
+  experiencePriorities?: ExperiencePriority[];
+  /**
+   * When true, throw ScoringUnavailableError instead of falling back to the
+   * keyword mock score if the LLM is unavailable or returns no usable score.
+   * Defaults to false (legacy pipeline behavior).
+   */
+  failOnMock?: boolean;
+};
 
 type ScoringPreferences = {
   instructions: string;
@@ -44,55 +82,16 @@ const SCORING_SCHEMA: JsonSchemaDefinition = {
 };
 
 /**
- * Check if a job's salary field is missing/empty.
- * Returns true for null, empty string, or whitespace-only strings.
- */
-function isSalaryMissing(salary: string | null): boolean {
-  return salary === null || salary.trim() === "";
-}
-
-/**
- * Apply salary penalty to a score if enabled.
- * Returns the adjusted score, adjusted reason, and whether penalty was applied.
- */
-function applySalaryPenalty(
-  job: Job,
-  originalScore: number,
-  originalReason: string,
-  settings: { penalizeMissingSalary: boolean; missingSalaryPenalty: number },
-): { score: number; reason: string; penaltyApplied: boolean } {
-  if (!settings.penalizeMissingSalary || !isSalaryMissing(job.salary)) {
-    return {
-      score: originalScore,
-      reason: originalReason,
-      penaltyApplied: false,
-    };
-  }
-
-  const penalty = settings.missingSalaryPenalty;
-  const adjustedScore = Math.max(0, originalScore - penalty);
-  const penaltyText = `Score reduced by ${penalty} points due to missing salary information.`;
-  const adjustedReason = `${originalReason} ${penaltyText}`;
-
-  logger.info("Applied salary penalty", {
-    jobId: job.id,
-    originalScore,
-    penalty,
-    finalScore: adjustedScore,
-  });
-
-  return { score: adjustedScore, reason: adjustedReason, penaltyApplied: true };
-}
-
-/**
  * Score a job's suitability based on profile and job description.
  * Includes retry logic for when AI returns garbage responses.
+ * With `failOnMock`, throws ScoringUnavailableError rather than mock-scoring.
  */
 export async function scoreJobSuitability(
   job: Job,
   profile: Record<string, unknown>,
-  options?: { experiencePriorities?: ExperiencePriority[] },
+  options?: ScoreJobSuitabilityOptions,
 ): Promise<SuitabilityResult> {
+  const failOnMock = options?.failOnMock === true;
   const [model, settings] = await Promise.all([
     resolveLlmModel("scoring"),
     getEffectiveSettings(),
@@ -106,39 +105,76 @@ export async function scoreJobSuitability(
   });
 
   const llm = new LlmService();
-  const result = await llm.callJson<{ score: number; reason: string }>({
-    model,
-    messages: [{ role: "user", content: prompt }],
-    jsonSchema: SCORING_SCHEMA,
-    maxRetries: 2,
-    jobId: job.id,
-  });
+  let result: LlmResponse<{ score: number; reason: string }>;
+  try {
+    result = await llm.callJson<{ score: number; reason: string }>({
+      model,
+      messages: [{ role: "user", content: prompt }],
+      jsonSchema: SCORING_SCHEMA,
+      maxRetries: 2,
+      jobId: job.id,
+    });
+  } catch (error) {
+    if (!failOnMock) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new ScoringUnavailableError(
+      isApiKeyError(message) ? "no_api_key" : "llm_error",
+      job.id,
+      `LLM scoring failed: ${message}`,
+      { cause: error },
+    );
+  }
 
   if (!result.success) {
-    if (result.error.toLowerCase().includes("api key")) {
+    const missingKey = isApiKeyError(result.error);
+    if (failOnMock) {
+      throw new ScoringUnavailableError(
+        missingKey ? "no_api_key" : "llm_error",
+        job.id,
+        missingKey
+          ? `LLM API key not configured: ${result.error}`
+          : `LLM scoring failed: ${result.error}`,
+      );
+    }
+    if (missingKey) {
       logger.warn("LLM API key not set, using mock scoring", { jobId: job.id });
     }
     logger.error("Scoring failed, using mock scoring", {
       jobId: job.id,
       error: result.error,
     });
-    return mockScore(job, {
-      penalizeMissingSalary: settings.penalizeMissingSalary.value,
-      missingSalaryPenalty: settings.missingSalaryPenalty.value,
-    }, options);
+    return mockScore(
+      job,
+      {
+        penalizeMissingSalary: settings.penalizeMissingSalary.value,
+        missingSalaryPenalty: settings.missingSalaryPenalty.value,
+      },
+      options,
+    );
   }
 
   const { score, reason } = result.data;
 
   // Validate we got a reasonable response
   if (typeof score !== "number" || Number.isNaN(score)) {
+    if (failOnMock) {
+      throw new ScoringUnavailableError(
+        "invalid_response",
+        job.id,
+        "LLM response did not contain a numeric score",
+      );
+    }
     logger.error("Invalid score in AI response, using mock scoring", {
       jobId: job.id,
     });
-    return mockScore(job, {
-      penalizeMissingSalary: settings.penalizeMissingSalary.value,
-      missingSalaryPenalty: settings.missingSalaryPenalty.value,
-    }, options);
+    return mockScore(
+      job,
+      {
+        penalizeMissingSalary: settings.penalizeMissingSalary.value,
+        missingSalaryPenalty: settings.missingSalaryPenalty.value,
+      },
+      options,
+    );
   }
 
   const clampedScore = Math.min(100, Math.max(0, Math.round(score)));
@@ -256,6 +292,10 @@ export function parseJsonFromContent(
   });
 
   throw new Error("Unable to parse JSON from model response");
+}
+
+function isApiKeyError(message: string): boolean {
+  return message.toLowerCase().includes("api key");
 }
 
 function buildScoringPrompt(

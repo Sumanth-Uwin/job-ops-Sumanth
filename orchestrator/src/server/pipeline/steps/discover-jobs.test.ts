@@ -1,7 +1,11 @@
 import type { PipelineConfig } from "@shared/types";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getProgress, resetProgress } from "../progress";
-import { discoverJobsStep } from "./discover-jobs";
+import {
+  DEFAULT_EXTRACTOR_TIMEOUT_MS,
+  discoverJobsStep,
+  resolveExtractorTimeoutMs,
+} from "./discover-jobs";
 
 vi.mock("@server/repositories/settings", () => ({
   getAllSettings: vi.fn(),
@@ -18,7 +22,7 @@ vi.mock("@server/extractors/registry", () => ({
 const baseConfig: PipelineConfig = {
   topN: 10,
   minSuitabilityScore: 50,
-  sources: ["indeed", "linkedin", "ukvisajobs"],
+  sources: ["indeed", "linkedin", "adzuna"],
   outputDir: "./tmp",
   enableCrawling: true,
   enableScoring: true,
@@ -52,10 +56,10 @@ describe("discoverJobsStep", () => {
         ],
       }),
     };
-    const ukvisaManifest = {
-      id: "ukvisajobs",
-      displayName: "UK Visa Jobs",
-      providesSources: ["ukvisajobs"],
+    const adzunaManifest2 = {
+      id: "adzuna",
+      displayName: "Adzuna",
+      providesSources: ["adzuna"],
       run: vi.fn().mockResolvedValue({
         success: false,
         jobs: [],
@@ -70,22 +74,22 @@ describe("discoverJobsStep", () => {
     vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
       manifests: new Map([
         ["jobspy", jobspyManifest as any],
-        ["ukvisajobs", ukvisaManifest as any],
+        ["adzuna", adzunaManifest2 as any],
       ]),
       manifestBySource: new Map([
         ["indeed", jobspyManifest as any],
         ["linkedin", jobspyManifest as any],
         ["glassdoor", jobspyManifest as any],
-        ["ukvisajobs", ukvisaManifest as any],
+        ["adzuna", adzunaManifest2 as any],
       ]),
-      availableSources: ["indeed", "linkedin", "glassdoor", "ukvisajobs"],
+      availableSources: ["indeed", "linkedin", "glassdoor", "adzuna"],
     } as any);
 
     const result = await discoverJobsStep({ mergedConfig: baseConfig });
 
     expect(result.discoveredJobs).toHaveLength(1);
     expect(result.sourceErrors).toEqual([
-      "UK Visa Jobs: login failed (sources: ukvisajobs)",
+      "Adzuna: login failed (sources: adzuna)",
     ]);
     expect(jobspyManifest.run).toHaveBeenCalledWith(
       expect.objectContaining({ selectedSources: ["indeed", "linkedin"] }),
@@ -96,10 +100,10 @@ describe("discoverJobsStep", () => {
     const settingsRepo = await import("@server/repositories/settings");
     const registryModule = await import("@server/extractors/registry");
 
-    const ukvisaManifest = {
-      id: "ukvisajobs",
-      displayName: "UK Visa Jobs",
-      providesSources: ["ukvisajobs"],
+    const adzunaManifest = {
+      id: "adzuna",
+      displayName: "Adzuna",
+      providesSources: ["adzuna"],
       run: vi.fn().mockResolvedValue({
         success: false,
         jobs: [],
@@ -112,20 +116,20 @@ describe("discoverJobsStep", () => {
     } as any);
 
     vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
-      manifests: new Map([["ukvisajobs", ukvisaManifest as any]]),
-      manifestBySource: new Map([["ukvisajobs", ukvisaManifest as any]]),
-      availableSources: ["ukvisajobs"],
+      manifests: new Map([["adzuna", adzunaManifest as any]]),
+      manifestBySource: new Map([["adzuna", adzunaManifest as any]]),
+      availableSources: ["adzuna"],
     } as any);
 
     await expect(
       discoverJobsStep({
         mergedConfig: {
           ...baseConfig,
-          sources: ["ukvisajobs"],
+          sources: ["adzuna"],
         },
       }),
     ).rejects.toThrow(
-      "All sources failed: UK Visa Jobs: boom (sources: ukvisajobs)",
+      "All sources failed: Adzuna: boom (sources: adzuna)",
     );
   });
 
@@ -135,7 +139,7 @@ describe("discoverJobsStep", () => {
 
     vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
       searchTerms: JSON.stringify(["engineer"]),
-      jobspyCountryIndeed: "united states",
+      jobspyCountryIndeed: "japan",
     } as any);
 
     vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
@@ -148,12 +152,115 @@ describe("discoverJobsStep", () => {
       discoverJobsStep({
         mergedConfig: {
           ...baseConfig,
-          sources: ["gradcracker", "ukvisajobs"],
+          sources: ["glassdoor"],
         },
       }),
     ).rejects.toThrow(
-      "No compatible sources for selected country: United States",
+      "No compatible sources for selected country: Japan",
     );
+  });
+
+  it("marks a hung extractor as failed after the timeout and keeps the others", async () => {
+    const settingsRepo = await import("@server/repositories/settings");
+    const registryModule = await import("@server/extractors/registry");
+
+    let hungShouldCancel: (() => boolean) | undefined;
+    const hungManifest = {
+      id: "hung",
+      displayName: "Hung",
+      providesSources: ["indeed"],
+      run: vi.fn((ctx: { shouldCancel?: () => boolean }) => {
+        hungShouldCancel = ctx.shouldCancel;
+        return new Promise(() => {});
+      }),
+    };
+    const okManifest = {
+      id: "adzuna",
+      displayName: "Adzuna",
+      providesSources: ["adzuna"],
+      run: vi.fn().mockResolvedValue({
+        success: true,
+        jobs: [
+          {
+            source: "adzuna",
+            title: "Engineer",
+            employer: "ACME",
+            jobUrl: "https://example.com/ok",
+          },
+        ],
+      }),
+    };
+
+    vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+      searchTerms: JSON.stringify(["engineer"]),
+    } as any);
+    vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
+      manifests: new Map([
+        ["hung", hungManifest as any],
+        ["adzuna", okManifest as any],
+      ]),
+      manifestBySource: new Map([
+        ["indeed", hungManifest as any],
+        ["adzuna", okManifest as any],
+      ]),
+      availableSources: ["indeed", "adzuna"],
+    } as any);
+
+    const result = await discoverJobsStep({
+      mergedConfig: { ...baseConfig, sources: ["indeed", "adzuna"] },
+      extractorTimeoutMs: 50,
+    });
+
+    expect(result.discoveredJobs).toHaveLength(1);
+    expect(result.sourceErrors).toEqual([
+      expect.stringMatching(/^Hung: timed out/),
+    ]);
+    // The abandoned extractor is told to stop cooperatively.
+    expect(hungShouldCancel?.()).toBe(true);
+  });
+
+  it("stops waiting for a hung extractor when the run is cancelled", async () => {
+    const settingsRepo = await import("@server/repositories/settings");
+    const registryModule = await import("@server/extractors/registry");
+
+    const hungManifest = {
+      id: "hung",
+      displayName: "Hung",
+      providesSources: ["adzuna"],
+      run: vi.fn(() => new Promise(() => {})),
+    };
+    vi.mocked(settingsRepo.getAllSettings).mockResolvedValue({
+      searchTerms: JSON.stringify(["engineer"]),
+    } as any);
+    vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
+      manifests: new Map([["hung", hungManifest as any]]),
+      manifestBySource: new Map([["adzuna", hungManifest as any]]),
+      availableSources: ["adzuna"],
+    } as any);
+
+    let cancelled = false;
+    setTimeout(() => {
+      cancelled = true;
+    }, 20);
+    const started = Date.now();
+    const result = await discoverJobsStep({
+      mergedConfig: { ...baseConfig, sources: ["adzuna"] },
+      shouldCancel: () => cancelled,
+      extractorTimeoutMs: 60_000,
+    });
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.discoveredJobs).toEqual([]);
+  });
+
+  it("reads the extractor timeout from the environment", () => {
+    expect(resolveExtractorTimeoutMs({})).toBe(DEFAULT_EXTRACTOR_TIMEOUT_MS);
+    expect(
+      resolveExtractorTimeoutMs({ PIPELINE_EXTRACTOR_TIMEOUT_MINUTES: "5" }),
+    ).toBe(5 * 60 * 1000);
+    expect(
+      resolveExtractorTimeoutMs({ PIPELINE_EXTRACTOR_TIMEOUT_MINUTES: "-1" }),
+    ).toBe(DEFAULT_EXTRACTOR_TIMEOUT_MS);
   });
 
   it("does not throw when no sources are requested", async () => {
@@ -239,43 +346,43 @@ describe("discoverJobsStep", () => {
     const settingsRepo = await import("@server/repositories/settings");
     const registryModule = await import("@server/extractors/registry");
 
-    const gradcrackerManifest = {
-      id: "gradcracker",
-      displayName: "Gradcracker",
-      providesSources: ["gradcracker"],
+    const adzunaManifest = {
+      id: "adzuna",
+      displayName: "Adzuna",
+      providesSources: ["adzuna"],
       run: vi.fn().mockResolvedValue({
         success: true,
         jobs: [
           {
-            source: "gradcracker",
+            source: "adzuna",
             title: "Engineer - Leeds",
             employer: "ACME",
             location: "Leeds, England, UK",
-            jobUrl: "https://example.com/grad-1",
+            jobUrl: "https://example.com/adz-1",
           },
           {
-            source: "gradcracker",
+            source: "adzuna",
             title: "Engineer - London",
             employer: "ACME",
             location: "London, England, UK",
-            jobUrl: "https://example.com/grad-2",
+            jobUrl: "https://example.com/adz-2",
           },
         ],
       }),
     };
-    const ukvisaManifest = {
-      id: "ukvisajobs",
-      displayName: "UK Visa Jobs",
-      providesSources: ["ukvisajobs"],
+    const hiringcafeManifest = {
+      id: "hiringcafe",
+      displayName: "HiringCafe",
+      providesSources: ["hiringcafe"],
       run: vi.fn().mockResolvedValue({
         success: true,
         jobs: [
           {
-            source: "ukvisajobs",
+            source: "hiringcafe",
             title: "Developer - Leeds",
             employer: "Contoso",
             location: "Leeds, England, UK",
-            jobUrl: "https://example.com/ukv-1",
+            jobUrl: "https://example.com/hc-1",
           },
         ],
       }),
@@ -289,20 +396,20 @@ describe("discoverJobsStep", () => {
 
     vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
       manifests: new Map([
-        ["gradcracker", gradcrackerManifest as any],
-        ["ukvisajobs", ukvisaManifest as any],
+        ["adzuna", adzunaManifest as any],
+        ["hiringcafe", hiringcafeManifest as any],
       ]),
       manifestBySource: new Map([
-        ["gradcracker", gradcrackerManifest as any],
-        ["ukvisajobs", ukvisaManifest as any],
+        ["adzuna", adzunaManifest as any],
+        ["hiringcafe", hiringcafeManifest as any],
       ]),
-      availableSources: ["gradcracker", "ukvisajobs"],
+      availableSources: ["adzuna", "hiringcafe"],
     } as any);
 
     const result = await discoverJobsStep({
       mergedConfig: {
         ...baseConfig,
-        sources: ["gradcracker", "ukvisajobs"],
+        sources: ["adzuna", "hiringcafe"],
       },
     });
 
@@ -395,16 +502,16 @@ describe("discoverJobsStep", () => {
       providesSources: ["indeed", "linkedin", "glassdoor"],
       run: vi.fn().mockResolvedValue({ success: true, jobs: [] }),
     };
-    const gradcrackerManifest = {
-      id: "gradcracker",
-      displayName: "Gradcracker",
-      providesSources: ["gradcracker"],
+    const adzunaManifest = {
+      id: "adzuna",
+      displayName: "Adzuna",
+      providesSources: ["adzuna"],
       run: vi.fn().mockResolvedValue({ success: true, jobs: [] }),
     };
-    const ukvisaManifest = {
-      id: "ukvisajobs",
-      displayName: "UK Visa Jobs",
-      providesSources: ["ukvisajobs"],
+    const hiringcafeManifest = {
+      id: "hiringcafe",
+      displayName: "HiringCafe",
+      providesSources: ["hiringcafe"],
       run: vi.fn().mockResolvedValue({ success: true, jobs: [] }),
     };
 
@@ -418,42 +525,42 @@ describe("discoverJobsStep", () => {
     vi.mocked(registryModule.getExtractorRegistry).mockResolvedValue({
       manifests: new Map([
         ["jobspy", jobspyManifest as any],
-        ["gradcracker", gradcrackerManifest as any],
-        ["ukvisajobs", ukvisaManifest as any],
+        ["adzuna", adzunaManifest as any],
+        ["hiringcafe", hiringcafeManifest as any],
       ]),
       manifestBySource: new Map([
         ["indeed", jobspyManifest as any],
         ["linkedin", jobspyManifest as any],
         ["glassdoor", jobspyManifest as any],
-        ["gradcracker", gradcrackerManifest as any],
-        ["ukvisajobs", ukvisaManifest as any],
+        ["adzuna", adzunaManifest as any],
+        ["hiringcafe", hiringcafeManifest as any],
       ]),
       availableSources: [
         "indeed",
         "linkedin",
         "glassdoor",
-        "gradcracker",
-        "ukvisajobs",
+        "adzuna",
+        "hiringcafe",
       ],
     } as any);
 
     await discoverJobsStep({
       mergedConfig: {
         ...baseConfig,
-        sources: ["linkedin", "gradcracker", "ukvisajobs"],
+        sources: ["linkedin", "adzuna", "hiringcafe"],
       },
     });
 
     const progress = getProgress();
     expect(progress.crawlingSourcesTotal).toBe(3);
     expect(progress.crawlingSourcesCompleted).toBe(3);
-    expect(gradcrackerManifest.run).toHaveBeenCalledWith(
+    expect(adzunaManifest.run).toHaveBeenCalledWith(
       expect.objectContaining({
         getExistingJobUrls: expect.any(Function),
       }),
     );
 
-    const [{ getExistingJobUrls }] = gradcrackerManifest.run.mock.calls[0] as [
+    const [{ getExistingJobUrls }] = adzunaManifest.run.mock.calls[0] as [
       { getExistingJobUrls: () => Promise<string[]> },
     ];
     await expect(getExistingJobUrls()).resolves.toEqual([

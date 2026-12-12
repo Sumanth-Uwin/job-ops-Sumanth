@@ -6,6 +6,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import { getDataDir } from "../config/dataDir";
+import { backfillExperiencePriority } from "../services/experience-backfill";
 
 // Database path - can be overridden via env for Docker
 const DB_PATH = join(getDataDir(), "jobs.db");
@@ -21,7 +22,7 @@ const sqlite = new Database(DB_PATH);
 const migrations = [
   `CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
-    source TEXT NOT NULL DEFAULT 'gradcracker',
+    source TEXT NOT NULL DEFAULT 'manual',
     source_job_id TEXT,
     job_url_direct TEXT,
     date_posted TEXT,
@@ -70,6 +71,9 @@ const migrations = [
     tailored_headline TEXT,
     tailored_skills TEXT,
     tailored_experience TEXT,
+    tailored_projects TEXT,
+    tailored_education TEXT,
+    tailored_certifications TEXT,
     selected_project_ids TEXT,
     pdf_path TEXT,
     tracer_links_enabled INTEGER NOT NULL DEFAULT 0,
@@ -317,8 +321,8 @@ const migrations = [
    )`,
 
   // Add source column for existing databases (safe to skip if already present)
-  `ALTER TABLE jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'gradcracker'`,
-  `UPDATE jobs SET source = 'gradcracker' WHERE source IS NULL OR source = ''`,
+  `ALTER TABLE jobs ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'`,
+  `UPDATE jobs SET source = 'manual' WHERE source IS NULL OR source = ''`,
 
   // Add JobSpy columns for existing databases (safe to skip if already present)
   `ALTER TABLE jobs ADD COLUMN source_job_id TEXT`,
@@ -365,6 +369,22 @@ const migrations = [
   `ALTER TABLE jobs ADD COLUMN selected_resume_score REAL`,
   `ALTER TABLE jobs ADD COLUMN resume_matches_json TEXT`,
   `ALTER TABLE latex_resumes ADD COLUMN compile_error TEXT`,
+
+  // These jobs columns must exist before the jobs_new rebuild below copies
+  // them, or the rebuild would drop their values on every migration run.
+  // Autofill columns for Chrome extension pre-generated fill plans
+  `ALTER TABLE jobs ADD COLUMN autofill_status TEXT`,
+  `ALTER TABLE jobs ADD COLUMN autofill_plan TEXT`,
+  `ALTER TABLE jobs ADD COLUMN autofill_error TEXT`,
+  `ALTER TABLE jobs ADD COLUMN autofill_prepared_at TEXT`,
+  // Cover letter path for tectonic-generated cover letter PDF
+  `ALTER TABLE jobs ADD COLUMN cover_letter_path TEXT`,
+  // Tailored projects, education, and certifications columns
+  `ALTER TABLE jobs ADD COLUMN tailored_projects TEXT`,
+  `ALTER TABLE jobs ADD COLUMN tailored_education TEXT`,
+  `ALTER TABLE jobs ADD COLUMN tailored_certifications TEXT`,
+  // Detected experience category: NULL = not computed, 'unknown' = none found.
+  `ALTER TABLE jobs ADD COLUMN experience_priority TEXT`,
 
   // Add application tracking columns
   `ALTER TABLE jobs ADD COLUMN outcome TEXT`,
@@ -421,7 +441,7 @@ const migrations = [
   // Ensure jobs status supports "in_progress" for existing databases.
   `CREATE TABLE IF NOT EXISTS jobs_new (
     id TEXT PRIMARY KEY,
-    source TEXT NOT NULL DEFAULT 'gradcracker',
+    source TEXT NOT NULL DEFAULT 'manual',
     source_job_id TEXT,
     job_url_direct TEXT,
     date_posted TEXT,
@@ -470,6 +490,9 @@ const migrations = [
     tailored_headline TEXT,
     tailored_skills TEXT,
     tailored_experience TEXT,
+    tailored_projects TEXT,
+    tailored_education TEXT,
+    tailored_certifications TEXT,
     selected_project_ids TEXT,
     pdf_path TEXT,
     tracer_links_enabled INTEGER NOT NULL DEFAULT 0,
@@ -482,6 +505,12 @@ const migrations = [
     selected_resume_name TEXT,
     selected_resume_score REAL,
     resume_matches_json TEXT,
+    experience_priority TEXT,
+    autofill_status TEXT,
+    autofill_plan TEXT,
+    autofill_error TEXT,
+    autofill_prepared_at TEXT,
+    cover_letter_path TEXT,
     discovered_at TEXT NOT NULL DEFAULT (datetime('now')),
     processed_at TEXT,
     applied_at TEXT,
@@ -496,8 +525,10 @@ const migrations = [
     vacancy_count, work_from_home_type, title, employer, employer_url, job_url, application_link, disciplines,
     deadline, salary, location, degree_required, starting, job_description, status, outcome, closed_at,
     suitability_score, suitability_reason, tailored_summary, tailored_headline, tailored_skills, tailored_experience,
-    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, recommended_resume_id, recommended_resume_name, recommended_resume_score, selected_resume_id, selected_resume_name, selected_resume_score, resume_matches_json, discovered_at, processed_at,
-    applied_at, created_at, updated_at
+    tailored_projects, tailored_education, tailored_certifications,
+    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, recommended_resume_id, recommended_resume_name, recommended_resume_score, selected_resume_id, selected_resume_name, selected_resume_score, resume_matches_json,
+    experience_priority, autofill_status, autofill_plan, autofill_error, autofill_prepared_at, cover_letter_path,
+    discovered_at, processed_at, applied_at, created_at, updated_at
   )
   SELECT
     id, source, source_job_id, job_url_direct, date_posted, job_type, salary_source, salary_interval,
@@ -507,8 +538,10 @@ const migrations = [
     vacancy_count, work_from_home_type, title, employer, employer_url, job_url, application_link, disciplines,
     deadline, salary, location, degree_required, starting, job_description, status, outcome, closed_at,
     suitability_score, suitability_reason, tailored_summary, tailored_headline, tailored_skills, tailored_experience,
-    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, recommended_resume_id, recommended_resume_name, recommended_resume_score, selected_resume_id, selected_resume_name, selected_resume_score, resume_matches_json, discovered_at, processed_at,
-    applied_at, created_at, updated_at
+    tailored_projects, tailored_education, tailored_certifications,
+    selected_project_ids, pdf_path, tracer_links_enabled, sponsor_match_score, sponsor_match_names, recommended_resume_id, recommended_resume_name, recommended_resume_score, selected_resume_id, selected_resume_name, selected_resume_score, resume_matches_json,
+    experience_priority, autofill_status, autofill_plan, autofill_error, autofill_prepared_at, cover_letter_path,
+    discovered_at, processed_at, applied_at, created_at, updated_at
   FROM jobs`,
   `DROP TABLE IF EXISTS jobs`,
   `ALTER TABLE jobs_new RENAME TO jobs`,
@@ -657,14 +690,24 @@ const migrations = [
 
   `CREATE INDEX IF NOT EXISTS idx_job_chat_messages_parent ON job_chat_messages(parent_message_id)`,
 
-  // Autofill columns for Chrome extension pre-generated fill plans
-  `ALTER TABLE jobs ADD COLUMN autofill_status TEXT`,
-  `ALTER TABLE jobs ADD COLUMN autofill_plan TEXT`,
-  `ALTER TABLE jobs ADD COLUMN autofill_error TEXT`,
-  `ALTER TABLE jobs ADD COLUMN autofill_prepared_at TEXT`,
+  // Watchlist entries table for ATS career page monitoring
+  `CREATE TABLE IF NOT EXISTS watchlist_entries (
+    id TEXT PRIMARY KEY,
+    ats_type TEXT NOT NULL,
+    company_name TEXT NOT NULL,
+    career_url TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_scraped_at TEXT,
+    last_job_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_watchlist_entries_ats_type ON watchlist_entries(ats_type)`,
 
-  // Cover letter path for tectonic-generated cover letter PDF
-  `ALTER TABLE jobs ADD COLUMN cover_letter_path TEXT`,
+  // Per-entry scrape schedule: next due time and minutes between scrapes.
+  `ALTER TABLE watchlist_entries ADD COLUMN next_scrape_at TEXT`,
+  `ALTER TABLE watchlist_entries ADD COLUMN interval_minutes INTEGER NOT NULL DEFAULT 720`,
 
   // Backfill: Mark closed applications from latest stage event.
   `UPDATE jobs
@@ -693,9 +736,69 @@ const migrations = [
        ORDER BY se.occurred_at DESC, se.id DESC
        LIMIT 1
      ), 'applied') = 'closed'`,
+
+  // Saved searches: location and category filters that gate scoring.
+  `CREATE TABLE IF NOT EXISTS saved_searches (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    provinces TEXT NOT NULL DEFAULT '[]',
+    cities TEXT NOT NULL DEFAULT '[]',
+    remote_ok INTEGER NOT NULL DEFAULT 0,
+    categories TEXT NOT NULL DEFAULT '[]',
+    keywords TEXT NOT NULL DEFAULT '[]',
+    exclude_words TEXT NOT NULL DEFAULT '[]',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`,
+
+  // Which saved searches a newly imported job matched.
+  `CREATE TABLE IF NOT EXISTS search_matches (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    saved_search_id TEXT NOT NULL REFERENCES saved_searches(id) ON DELETE CASCADE,
+    matched_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (job_id, saved_search_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_search_matches_saved_search ON search_matches(saved_search_id)`,
+
+  // SHA-256 of the last markdown read for a custom careers page.
+  `ALTER TABLE watchlist_entries ADD COLUMN content_hash TEXT`,
 ];
 
 console.log("🔧 Running database migrations...");
+
+// One-time rebuild for databases created before the watchlist could hold every
+// platform. Its table had a CHECK that allowed only workday and icims, and SQLite
+// cannot drop a CHECK, so the table is copied into a new one. The check makes it
+// run once.
+const watchlistTable = sqlite
+  .prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'watchlist_entries'",
+  )
+  .get() as { sql: string } | undefined;
+if (watchlistTable?.sql.includes("CHECK(ats_type")) {
+  sqlite.exec(`
+    BEGIN;
+    CREATE TABLE watchlist_entries_rebuilt (
+      id TEXT PRIMARY KEY,
+      ats_type TEXT NOT NULL,
+      company_name TEXT NOT NULL,
+      career_url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_scraped_at TEXT,
+      last_job_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    INSERT INTO watchlist_entries_rebuilt SELECT * FROM watchlist_entries;
+    DROP TABLE watchlist_entries;
+    ALTER TABLE watchlist_entries_rebuilt RENAME TO watchlist_entries;
+    CREATE INDEX IF NOT EXISTS idx_watchlist_entries_ats_type ON watchlist_entries(ats_type);
+    COMMIT;
+  `);
+  console.log("✅ Rebuilt watchlist_entries to allow all platforms");
+}
 
 for (const migration of migrations) {
   try {
@@ -720,7 +823,10 @@ for (const migration of migrations) {
           .includes("alter table job_chat_messages add column") ||
         migration
           .toLowerCase()
-          .includes("alter table job_chat_threads add column")) &&
+          .includes("alter table job_chat_threads add column") ||
+        migration
+          .toLowerCase()
+          .includes("alter table watchlist_entries add column")) &&
       message.toLowerCase().includes("duplicate column name");
 
     if (isDuplicateColumn) {
@@ -749,6 +855,17 @@ for (const migration of migrations) {
     console.error("❌ Migration failed:", error);
     process.exit(1);
   }
+}
+
+// Fill jobs.experience_priority for rows not computed yet (NULL only).
+try {
+  const backfill = backfillExperiencePriority(sqlite);
+  console.log(
+    `✅ Experience priority backfill: ${backfill.updated} job(s) updated`,
+    backfill.counts,
+  );
+} catch (error) {
+  console.warn("⚠️ Experience priority backfill skipped:", error);
 }
 
 sqlite.close();

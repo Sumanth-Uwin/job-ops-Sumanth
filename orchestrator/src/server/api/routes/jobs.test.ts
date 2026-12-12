@@ -127,6 +127,183 @@ describe.sequential("Jobs API routes", () => {
     expect(typeof body.meta.requestId).toBe("string");
   });
 
+  it("filters the jobs list by experiencePriority", async () => {
+    const { createJob } = await import("@server/repositories/jobs");
+    const junior = await createJob({
+      source: "manual",
+      title: "Junior Developer",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/exp-junior",
+    });
+    const senior = await createJob({
+      source: "manual",
+      title: "Engineer",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/exp-senior",
+      jobDescription: "8+ years of experience required.",
+    });
+    const unknown = await createJob({
+      source: "manual",
+      title: "Engineer",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/exp-unknown",
+      jobDescription: "Build things.",
+    });
+
+    const listIds = async (query: string) => {
+      const res = await fetch(`${baseUrl}/api/jobs?${query}`);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      return (body.data.jobs as Array<{ id: string }>)
+        .map((job) => job.id)
+        .sort();
+    };
+
+    expect(await listIds("experiencePriority=entry_level")).toEqual(
+      [junior.id, unknown.id].sort(),
+    );
+    expect(
+      await listIds(
+        "experiencePriority=entry_level,8_plus_years&includeUnknownExperience=false",
+      ),
+    ).toEqual([junior.id, senior.id].sort());
+    expect(
+      await listIds("experiencePriority=&includeUnknownExperience=false"),
+    ).toEqual([junior.id, senior.id, unknown.id].sort());
+
+    const res = await fetch(`${baseUrl}/api/jobs?view=list`);
+    const body = await res.json();
+    const seniorItem = body.data.jobs.find(
+      (job: { id: string }) => job.id === senior.id,
+    );
+    expect(seniorItem.experiencePriority).toBe("8_plus_years");
+  });
+
+  it.each([
+    "experiencePriority=senior",
+    "experiencePriority=entry_level,unknown",
+    "includeUnknownExperience=yes",
+  ])("rejects invalid experience query %s", async (query) => {
+    const res = await fetch(`${baseUrl}/api/jobs?${query}`);
+    const body = await res.json();
+    expect(res.status).toBe(400);
+    expect(body.ok).toBe(false);
+    expect(body.error.code).toBe("INVALID_REQUEST");
+  });
+
+  it("returns every matching row when no paging is requested", async () => {
+    const { createJob } = await import("@server/repositories/jobs");
+    for (let i = 0; i < 55; i += 1) {
+      await createJob({
+        source: "manual",
+        title: `Role ${i}`,
+        employer: "Acme",
+        jobUrl: `https://example.com/job/unpaged-${i}`,
+      });
+    }
+
+    const unpaged = await (await fetch(`${baseUrl}/api/jobs`)).json();
+    expect(unpaged.data.jobs).toHaveLength(55);
+    expect(unpaged.data.page).toBe(1);
+    expect(unpaged.data.pageSize).toBe(55);
+
+    const paged = await (
+      await fetch(`${baseUrl}/api/jobs?page=2&pageSize=50`)
+    ).json();
+    expect(paged.data.jobs).toHaveLength(5);
+    expect(paged.data.page).toBe(2);
+    expect(paged.data.pageSize).toBe(50);
+    expect(paged.data.filtered).toBe(55);
+  });
+
+  it("pages per status with open-only, server sort and open status counts", async () => {
+    const { createJob, updateJob } = await import("@server/repositories/jobs");
+    const make = async (
+      key: string,
+      status: "discovered" | "ready" | "applied",
+      score: number | null,
+      closedAt: number | null = null,
+    ) => {
+      const job = await createJob({
+        source: "manual",
+        title: `Job ${key}`,
+        employer: "Acme",
+        jobUrl: `https://example.com/job/tab-${key}`,
+      });
+      await updateJob(job.id, {
+        status,
+        closedAt,
+        ...(score != null ? { suitabilityScore: score } : {}),
+      });
+      return job.id;
+    };
+
+    for (let i = 0; i < 4; i += 1) await make(`d${i}`, "discovered", 10 + i);
+    const readyLow = await make("r-low", "ready", 40);
+    const readyHigh = await make("r-high", "ready", 90);
+    const readyNull = await make("r-null", "ready", null);
+    await make("r-closed", "ready", 99, Date.now());
+    await make("a1", "applied", 50);
+
+    const res = await fetch(
+      `${baseUrl}/api/jobs?status=ready,processing&open=true&sort=score&sortDir=desc&page=1&pageSize=2`,
+    );
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.data.filtered).toBe(3);
+    expect(body.data.jobs.map((j: { id: string }) => j.id)).toEqual([
+      readyHigh,
+      readyLow,
+    ]);
+
+    const page2 = await (
+      await fetch(
+        `${baseUrl}/api/jobs?status=ready,processing&open=true&sort=score&sortDir=desc&page=2&pageSize=2`,
+      )
+    ).json();
+    expect(page2.data.jobs.map((j: { id: string }) => j.id)).toEqual([
+      readyNull,
+    ]);
+
+    expect(body.data.byStatus.ready).toBe(4);
+    expect(body.data.openByStatus).toMatchObject({
+      ready: 3,
+      discovered: 4,
+      applied: 1,
+    });
+  });
+
+  it("rejects unknown sort keys", async () => {
+    const res = await fetch(`${baseUrl}/api/jobs?sort=bogus`);
+    expect(res.status).toBe(400);
+  });
+
+  it("ignores client-supplied pdfPath and coverLetterPath on PATCH", async () => {
+    const { createJob, getJobById } = await import("@server/repositories/jobs");
+    const job = await createJob({
+      source: "manual",
+      title: "Path Test",
+      employer: "Acme",
+      jobUrl: "https://example.com/job/path-test",
+    });
+
+    const res = await fetch(`${baseUrl}/api/jobs/${job.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Path Test Updated",
+        pdfPath: "/etc/passwd",
+        coverLetterPath: "../../secrets.pdf",
+      }),
+    });
+    expect(res.status).toBe(200);
+
+    const stored = await getJobById(job.id);
+    expect(stored?.title).toBe("Path Test Updated");
+    expect(stored?.pdfPath).toBeNull();
+    expect(stored?.coverLetterPath).toBeNull();
+  });
+
   it("returns 404 for missing jobs", async () => {
     const res = await fetch(`${baseUrl}/api/jobs/missing-id`);
     expect(res.status).toBe(404);
@@ -289,7 +466,7 @@ describe.sequential("Jobs API routes", () => {
 
   it("prefers JOBOPS_PUBLIC_BASE_URL over forwarded headers for generate-pdf origin", async () => {
     const { createJob } = await import("@server/repositories/jobs");
-    const { generateFinalPdf } = await import("@server/pipeline/index");
+    const { generatePdf } = await import("@server/services/pdf");
     const job = await createJob({
       source: "manual",
       title: "Origin Test",
@@ -311,8 +488,9 @@ describe.sequential("Jobs API routes", () => {
       });
 
       expect(res.status).toBe(200);
-      expect(vi.mocked(generateFinalPdf)).toHaveBeenCalledWith(job.id, {
-        analyticsOrigin: "generate_pdf",
+      expect(vi.mocked(generatePdf)).toHaveBeenCalled();
+      expect(vi.mocked(generatePdf).mock.calls[0]![0]).toBe(job.id);
+      expect(vi.mocked(generatePdf).mock.calls[0]?.[5]).toMatchObject({
         requestOrigin: "https://canonical.jobops.example",
       });
     } finally {

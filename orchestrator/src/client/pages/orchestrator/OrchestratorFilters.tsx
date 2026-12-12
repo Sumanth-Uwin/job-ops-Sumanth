@@ -1,6 +1,11 @@
 import { KbdHint } from "@client/components/KbdHint";
 import { getDisplayKey, SHORTCUTS } from "@client/lib/shortcut-map";
-import type { JobSource } from "@shared/types.js";
+import type {
+  DatePostedFilter,
+  ExperiencePriority,
+  JobSource,
+  RemoteTypeFilter,
+} from "@shared/types.js";
 import { ArrowDownWideNarrow, Filter, Search } from "lucide-react";
 import type React from "react";
 import { useMemo, useState } from "react";
@@ -34,18 +39,36 @@ import type {
   SponsorFilter,
 } from "./constants";
 import { defaultSortDirection, orderedFilterSources, tabs } from "./constants";
+import { ExperienceFilterCard } from "./ExperienceFilterCard";
 
 interface OrchestratorFiltersProps {
   activeTab: FilterTab;
   onTabChange: (value: FilterTab) => void;
   counts: Record<FilterTab, number>;
   onOpenCommandBar: () => void;
+  searchQuery: string;
+  onSearchQueryChange: (value: string) => void;
   sourceFilter: JobSource | "all";
   onSourceFilterChange: (value: JobSource | "all") => void;
   sponsorFilter: SponsorFilter;
   onSponsorFilterChange: (value: SponsorFilter) => void;
   salaryFilter: SalaryFilter;
   onSalaryFilterChange: (value: SalaryFilter) => void;
+  locationFilter: string;
+  onLocationFilterChange: (value: string) => void;
+  remoteTypeFilter: RemoteTypeFilter | "all";
+  onRemoteTypeFilterChange: (value: RemoteTypeFilter | "all") => void;
+  datePostedFilter: DatePostedFilter | "all";
+  onDatePostedFilterChange: (value: DatePostedFilter | "all") => void;
+  // Experience filter: empty selection means no filter.
+  experienceFilter?: ExperiencePriority[];
+  onExperienceFilterChange?: (value: ExperiencePriority[]) => void;
+  includeUnknownExperience?: boolean;
+  onIncludeUnknownExperienceChange?: (value: boolean) => void;
+  // Inbox filter: only jobs matched by one saved search. "all" disables it.
+  savedSearchFilter?: string;
+  onSavedSearchFilterChange?: (value: string) => void;
+  savedSearchOptions?: Array<{ id: string; name: string }>;
   sourcesWithJobs: JobSource[];
   sort: JobSort;
   onSortChange: (sort: JobSort) => void;
@@ -64,6 +87,27 @@ const sponsorOptions: Array<{
   { value: "potential", label: "Potential sponsor" },
   { value: "not_found", label: "Sponsor not found" },
   { value: "unknown", label: "Unchecked sponsor" },
+];
+
+const remoteTypeOptions: Array<{
+  value: RemoteTypeFilter | "all";
+  label: string;
+}> = [
+  { value: "all", label: "All types" },
+  { value: "remote", label: "Remote" },
+  { value: "hybrid", label: "Hybrid" },
+  { value: "onsite", label: "On-site" },
+];
+
+const datePostedOptions: Array<{
+  value: DatePostedFilter | "all";
+  label: string;
+}> = [
+  { value: "all", label: "Any time" },
+  { value: "24h", label: "Last 24 hours" },
+  { value: "3d", label: "Last 3 days" },
+  { value: "7d", label: "Last 7 days" },
+  { value: "30d", label: "Last 30 days" },
 ];
 
 const salaryModeOptions: Array<{
@@ -119,12 +163,27 @@ export const OrchestratorFilters: React.FC<OrchestratorFiltersProps> = ({
   onTabChange,
   counts,
   onOpenCommandBar,
+  searchQuery,
+  onSearchQueryChange,
   sourceFilter,
   onSourceFilterChange,
   sponsorFilter,
   onSponsorFilterChange,
   salaryFilter,
   onSalaryFilterChange,
+  locationFilter,
+  onLocationFilterChange,
+  remoteTypeFilter,
+  onRemoteTypeFilterChange,
+  datePostedFilter,
+  onDatePostedFilterChange,
+  experienceFilter = [],
+  onExperienceFilterChange,
+  includeUnknownExperience = true,
+  onIncludeUnknownExperienceChange,
+  savedSearchFilter = "all",
+  onSavedSearchFilterChange,
+  savedSearchOptions = [],
   sourcesWithJobs,
   sort,
   onSortChange,
@@ -141,15 +200,36 @@ export const OrchestratorFilters: React.FC<OrchestratorFiltersProps> = ({
     sourcesWithJobs.includes(source),
   );
 
+  const hasExperienceFilter = experienceFilter.length > 0;
   const activeFilterCount = useMemo(
     () =>
+      Number(hasExperienceFilter) +
+      // Excluding unknown only takes effect alongside an experience selection.
+      Number(hasExperienceFilter && !includeUnknownExperience) +
       Number(sourceFilter !== "all") +
       Number(sponsorFilter !== "all") +
       Number(
         (typeof salaryFilter.min === "number" && salaryFilter.min > 0) ||
           (typeof salaryFilter.max === "number" && salaryFilter.max > 0),
-      ),
-    [sourceFilter, sponsorFilter, salaryFilter.min, salaryFilter.max],
+      ) +
+      Number(!!searchQuery) +
+      Number(!!locationFilter) +
+      Number(remoteTypeFilter !== "all") +
+      Number(datePostedFilter !== "all") +
+      Number(savedSearchFilter !== "all"),
+    [
+      hasExperienceFilter,
+      includeUnknownExperience,
+      sourceFilter,
+      sponsorFilter,
+      salaryFilter.min,
+      salaryFilter.max,
+      searchQuery,
+      locationFilter,
+      remoteTypeFilter,
+      datePostedFilter,
+      savedSearchFilter,
+    ],
   );
   const showSalaryMin =
     salaryFilter.mode === "at_least" || salaryFilter.mode === "between";
@@ -235,6 +315,128 @@ export const OrchestratorFilters: React.FC<OrchestratorFiltersProps> = ({
                 <Separator className="my-4" />
 
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+                  <Card>
+                    <CardHeader className="pb-3">
+                      <CardTitle>Search</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <Input
+                        id="search-filter"
+                        value={searchQuery}
+                        onChange={(e) => onSearchQueryChange(e.target.value)}
+                        placeholder="Search title, company, description..."
+                      />
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader className="pb-3">
+                      <CardTitle>Location</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <Input
+                        id="location-filter"
+                        value={locationFilter}
+                        onChange={(e) => onLocationFilterChange(e.target.value)}
+                        placeholder="e.g. London, New York, Berlin..."
+                      />
+                    </CardContent>
+                  </Card>
+
+                  <Card>
+                    <CardHeader className="pb-3">
+                      <CardTitle>Work type</CardTitle>
+                    </CardHeader>
+                    <CardContent className="flex flex-wrap gap-2">
+                      {remoteTypeOptions.map((option) => (
+                        <Button
+                          key={option.value}
+                          type="button"
+                          size="sm"
+                          variant={
+                            remoteTypeFilter === option.value
+                              ? "default"
+                              : "outline"
+                          }
+                          onClick={() => onRemoteTypeFilterChange(option.value)}
+                        >
+                          {option.label}
+                        </Button>
+                      ))}
+                    </CardContent>
+                  </Card>
+
+                  {onExperienceFilterChange &&
+                  onIncludeUnknownExperienceChange ? (
+                    <ExperienceFilterCard
+                      experienceFilter={experienceFilter}
+                      onExperienceFilterChange={onExperienceFilterChange}
+                      includeUnknownExperience={includeUnknownExperience}
+                      onIncludeUnknownExperienceChange={
+                        onIncludeUnknownExperienceChange
+                      }
+                    />
+                  ) : null}
+
+                  {onSavedSearchFilterChange &&
+                  savedSearchOptions.length > 0 ? (
+                    <Card>
+                      <CardHeader className="pb-3">
+                        <CardTitle>Saved search</CardTitle>
+                      </CardHeader>
+                      <CardContent className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={
+                            savedSearchFilter === "all" ? "default" : "outline"
+                          }
+                          onClick={() => onSavedSearchFilterChange("all")}
+                        >
+                          All jobs
+                        </Button>
+                        {savedSearchOptions.map((option) => (
+                          <Button
+                            key={option.id}
+                            type="button"
+                            size="sm"
+                            variant={
+                              savedSearchFilter === option.id
+                                ? "default"
+                                : "outline"
+                            }
+                            onClick={() => onSavedSearchFilterChange(option.id)}
+                          >
+                            {option.name}
+                          </Button>
+                        ))}
+                      </CardContent>
+                    </Card>
+                  ) : null}
+
+                  <Card>
+                    <CardHeader className="pb-3">
+                      <CardTitle>Date posted</CardTitle>
+                    </CardHeader>
+                    <CardContent className="flex flex-wrap gap-2">
+                      {datePostedOptions.map((option) => (
+                        <Button
+                          key={option.value}
+                          type="button"
+                          size="sm"
+                          variant={
+                            datePostedFilter === option.value
+                              ? "default"
+                              : "outline"
+                          }
+                          onClick={() => onDatePostedFilterChange(option.value)}
+                        >
+                          {option.label}
+                        </Button>
+                      ))}
+                    </CardContent>
+                  </Card>
+
                   <Card>
                     <CardHeader className="pb-3">
                       <CardTitle>Sources</CardTitle>
